@@ -24,6 +24,7 @@ import { parseAllelePool, type AllelePool } from '../../../src/engines/founding/
 import { parseDisciplineAptitudes, type DisciplineAptitudes } from '../../../src/engines/breeds/identity';
 import type { TraitCode } from '../../../src/engines/genetics/polygenic';
 import type { LethalTrigger } from '../../../src/engines/founding/generate';
+import { ensureTrainingTracks } from './training.mts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = join(HERE, '..', '..', '..');
@@ -65,6 +66,10 @@ export interface World {
   /** config.values, with any --set overrides already folded in. Read by every engine call the lab
    * makes, exactly as src/lib/config-cache.ts hands it to the game. */
   values: Record<string, any>;
+  /** True when `training_tracks` came from the lab's own copy of slice 0027 §2.2 rather than from a
+   * migration - i.e. slice 0027 is still unbuilt. Printed in every run header, so a proposal is
+   * never mistaken for a measurement of the shipped game. See lab/training.mts's header. */
+  trainingTracksAreProposed: boolean;
   flags: Record<string, any>;
   breeds: LabBreed[];
   breedByCode: Map<string, LabBreed>;
@@ -208,8 +213,15 @@ export function loadWorld(options: LoadWorldOptions = {}): World {
     return { locus: trigger.locus, mutant: trigger.mutant };
   });
 
+  // Slice 0027 is specified and not built, so config has no training_tracks key yet. Injecting the
+  // proposed blob HERE - before the override loop below - is what lets --set reach it through the
+  // ordinary config path with no special case, and what makes this whole scaffold disappear by
+  // itself the day migration 0197 seeds a real one.
+  const trainingTracksAreProposed = ensureTrainingTracks(values);
+
   const world: World = {
     values,
+    trainingTracksAreProposed,
     flags,
     breeds,
     breedByCode: new Map(breeds.map((b) => [b.code, b])),

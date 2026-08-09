@@ -16,6 +16,10 @@
 //   - Care and tack modifiers default to 1.0 (a horse whose farrier and vet visits are current,
 //     standard feed, no open incident). `--care` sets it directly rather than simulating timers,
 //     since care is its own system with its own bench.
+//
+// Training (slice 0027, specified and not built) enters here as a PER-HORSE factor, because unlike
+// care - which a whole barn gets at once - one horse goes to school and the rest of the field does
+// not. See judgeClass's trainingFactors option and lab/training.mts's header.
 
 import { makeRng, deriveSeed } from '../../../src/lib/rng';
 import { scoreEntry, parseIdealVector, parseJudgeWeights, type IdealVector } from '../../../src/engines/showing/score';
@@ -127,6 +131,7 @@ export interface JudgedEntry {
   ageModifier: number;
   aptitude: number;
   careModifier: number;
+  trainingFactor: number;
 }
 
 export interface JudgeOptions {
@@ -136,6 +141,10 @@ export interface JudgeOptions {
   gameDay: number;
   /** 1.0 unless told otherwise - see this file's header. */
   careModifier?: number;
+  /** Slice 0027: horse id -> that horse's training factor for THIS class's programme code. A horse
+   * with no entry reads 1.0, which is both the untrained factor and what an ability_test always
+   * gets (decision 1). Keyed per horse because training is bought one horse at a time. */
+  trainingFactors?: Map<number, number>;
 }
 
 export function judgeClass(options: JudgeOptions): JudgedEntry[] {
@@ -144,6 +153,7 @@ export function judgeClass(options: JudgeOptions): JudgedEntry[] {
   const usesAbility = cls.kind !== 'conformation';
 
   const scored = horses.map((horse) => {
+    const trainingFactor = options.trainingFactors?.get(horse.id) ?? 1.0;
     const rawNoise = noiseForEntry(cls.rngSeed, horse.id, cls.noiseSd);
     const isGelding = horse.sex === 'gelding';
     const noise = geldingAdjustedNoise(rawNoise, isGelding, world.values.show_gelding_noise_relief);
@@ -161,10 +171,14 @@ export function judgeClass(options: JudgeOptions): JudgedEntry[] {
         judgeWeights: cls.judgeAbilityWeights,
         noise,
         careModifier,
+        // scoreAbilityEntry has carried trainingFactor as a defaulted parameter since slice 0012,
+        // pinned at 1.0 because nothing set it. Slice 0027 §2.3 is what finally sets it, and the
+        // lab sets it the same way judgeOneClass will.
+        trainingFactor,
         ageModifier: age.modifier,
         aptitudeModifier: aptitude,
       });
-      return { horseId: horse.id, horse, rawScore: result.rawScore, noise: result.noise, finalScore: result.finalScore, ageModifier: age.modifier, aptitude, careModifier };
+      return { horseId: horse.id, horse, rawScore: result.rawScore, noise: result.noise, finalScore: result.finalScore, ageModifier: age.modifier, aptitude, careModifier, trainingFactor };
     }
 
     const expressed: Partial<Record<TraitCode, number>> = {};
@@ -178,7 +192,14 @@ export function judgeClass(options: JudgeOptions): JudgedEntry[] {
       careModifier,
       ageModifier: age.modifier,
     });
-    return { horseId: horse.id, horse, rawScore: result.rawScore, noise: result.noise, finalScore: result.finalScore, ageModifier: age.modifier, aptitude: 1.0, careModifier };
+    // scoreEntry has NO trainingFactor parameter and never has had one - slice 0027 §2.3 is the
+    // change that adds it, and it is not built. So the lab applies it to the multiplier line from
+    // outside, deriving the pre-noise product as (finalScore - noise) rather than re-deriving it
+    // from rawScore: that way this stays correct even if another multiplier joins that line before
+    // slice 0027 lands. WHEN §2.3 IS BUILT, delete these two lines and pass trainingFactor into
+    // scoreEntry above, exactly as the ability branch already does.
+    const finalScore = (result.finalScore - result.noise) * trainingFactor + result.noise;
+    return { horseId: horse.id, horse, rawScore: result.rawScore, noise: result.noise, finalScore, ageModifier: age.modifier, aptitude: 1.0, careModifier, trainingFactor };
   });
 
   return assignPlacings(scored).map((entry) => ({
@@ -191,6 +212,7 @@ export function judgeClass(options: JudgeOptions): JudgedEntry[] {
     ageModifier: entry.ageModifier,
     aptitude: entry.aptitude,
     careModifier: entry.careModifier,
+    trainingFactor: entry.trainingFactor,
   }));
 }
 

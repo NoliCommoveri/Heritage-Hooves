@@ -49,7 +49,9 @@ too, which is the point.
 | `breeds` | Each breed's standard, its ability floor/ceiling, what it can and cannot improve at. |
 | `sweep` | What founding stock actually looks like — conformation words, ability against the breed's own ceiling. |
 | `colours` | What colours and patterns actually come out, per breed. |
-| `class conformation:QH` | One show, judged, in full — then the same field 200 times, to see whether the best horse actually wins. |
+| `class conformation:QH` | One show, judged, in full — then the same field 200 times, to see whether the best horse actually wins, and what each rung of the training ladder is worth against that field. |
+| `training` | Both training ladders (slice 0027) against every field they compete in, one row per class. |
+| `noise` | Every discipline's measured population spread, against the noise SD it actually carries. |
 | `programme --gens 6` | Breed a line forward six generations and watch it climb (or not). |
 
 And for looking at one horse rather than a distribution:
@@ -86,6 +88,7 @@ node docs/analysis/horse-lab.mjs compare class discipline:barrels --set breeds.Q
 | `breeds.QH.ability.speed.ceiling=98` | That breed's ability window. |
 | `breeds.QH.ideal.shoulder_angle.target=66` | That breed's conformation standard. |
 | `breeds.QH.aptitude.barrels=1.10` | That breed's suitability for a discipline. |
+| `training_tracks.groundwork.factors=[...]` | One training ladder — see "Training" below. |
 
 The first two are things you can change yourself from the admin screen with no deploy. The last four
 are database columns, so trying one in the lab is really asking *"is this migration worth writing?"*
@@ -107,6 +110,59 @@ otherwise:
 
 If an idea needs one of those moved, that is a conversation and then a slice, not a flag.
 
+## Training — the one thing here that is not built yet
+
+Slice 0027 (training) is **specified and not built**. There is no `src/engines/training/` to import
+and no `training_tracks` row in config, so for this one system the lab does what it refuses to do
+anywhere else: it carries a copy. `docs/analysis/lab/training.mts` holds the slice's own proposed
+numbers and its own proposed engine, and injects them into config when the migrations have not
+seeded a real blob.
+
+Two things keep that honest:
+
+- **Every run header says so**, in one line, so a training number is never mistaken for a
+  measurement of the shipped game.
+- **The copy expires by itself.** The moment migration 0197 seeds a `training_tracks` blob, the lab
+  reads that instead and the copy is never used again — no edit anywhere.
+
+Everything *else* in a training measurement is the real thing: the real genetics, the real breeds,
+the real judges, the real scorers, the real noise.
+
+### What you can ask it
+
+```
+node docs/analysis/horse-lab.mjs training
+node docs/analysis/horse-lab.mjs class conformation:QH --training top
+node docs/analysis/horse-lab.mjs class conformation:QH --field-training npc --training 0
+node docs/analysis/horse-lab.mjs compare training --set training_tracks.groundwork.factors='[1,1.015,1.025,1.032,1.04]'
+```
+
+Training is **per horse**, unlike care: `--care` feeds the whole barn, but only one horse goes to
+school. So `class` picks a **trainee** — by default the field's median horse by merit, since "can
+training buy an average horse the class" is the question worth asking — trains it with `--training`,
+and leaves everyone else at `--field-training`. Merit order is computed from the raw score, which is
+worked out *before* the multiplier line, so training never moves the merit column: it moves the wins
+column, which is the point.
+
+Both commands print each rung of the ladder three ways:
+
+- **in raw points** — what the multiplier is worth on that horse's own score;
+- **as a share of the field's merit spread** — near 100% means one purchase outweighs every genetic
+  difference in the class put together, which is slice 0027 §11.2's whole worry;
+- **head to head** — two identical horses, one trained. This one depends on nothing but the factor
+  and the noise SD, so it outlives any retune of the genetics.
+
+`training` runs that for a conformation class and every discipline at once, which is the measured
+case for the slice's decision 5: the two tracks are tuned independently because the fields they
+compete in behave differently.
+
+### What it does not measure, and cannot
+
+Programme cost, length and session count (the lab has no money, no turns and no tick), the market
+factors (no `appraise()`), and the workload weights (no incidents). Those are carried so `--set`
+reaches them and `world` can print them, and the lab is silent on whether they are right. Only the
+show factors and `npc_level` change who wins a class, and those are the two it measures.
+
 ## What it deliberately does not simulate
 
 Money, upkeep, the market, incidents, care timers, entry eligibility, rank progression, prize money,
@@ -114,6 +170,21 @@ heat cycles and conception. Those are real systems, but none of them changes wha
 how a class is *scored*, which is what this tool is for. Care and age do reach the show scorer, and
 both are handled: age exactly as the game computes it, care as a single number you can set with
 `--care`.
+
+## Two things it found
+
+`ability_noise_sd` — a config key created in migration 0179 and deliberately retuned from 6 to 1 by
+slice 0029 — **is not read by anything** (see below).
+
+And `noise` disagrees with slice 0027 §11.3. That section says migration 0108 left five of the six
+disciplines at roughly double the intended show noise, with Barrel Racing the only one seeded right.
+Measured against the engine as it is now, at every quality band, the opposite holds: a single-band
+conformation population spreads about 2.5 points, not the ~10 slice 0012 §6.5 assumed, so
+`show_noise_sd` 5 is already about twice the signal — which puts the five 0108 values roughly in
+proportion and leaves **barrels at 3.0 as the outlier**, the least luck-driven class in the game.
+That does not settle it, because which population you measure against is a real judgement call, and
+the command says so on screen rather than picking one for you. It does mean the migration §11.3 asks
+for should not be written from §11.3's own premise.
 
 ## One thing it found on its first run
 
