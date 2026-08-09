@@ -247,6 +247,8 @@ Indexes follow the queries the real screens make. Don't guess a full index list 
 
 A dated log of conventions, decisions, and gotchas established during the build lives in `docs/build-log.md`. It is not required reading at the start of a session — consult it when working in an area it covers, and append to it (not here) when you establish something a future session needs. See §9.
 
+**Before retuning any number that touches a horse, measure it.** `docs/analysis/horse-lab.mjs` (see `docs/analysis/horse-lab.md`) benches conformation, ability, colour and showing against **the engines and migrations as they actually are** — it imports `src/` and applies `migrations/` rather than restating either, so it cannot go stale the way the older tools in that directory did. `compare <command> --set <key>=<value>` puts a proposed change next to today's behaviour. The other tools there (`breeding-lab.mjs`, `ability-lab.mjs`, `population-sim.mjs`, `stable-timeline.mjs`, `training-effect.mjs`) each carry their own copy of the game's constants — appropriate for benching a system that does not exist yet, unreliable for describing one that does.
+
 ---
 
 ## 12. Vocabulary
