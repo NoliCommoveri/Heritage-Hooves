@@ -17,8 +17,8 @@ import { nowUtcSeconds } from '../lib/time';
 import { buildLedgerStatements } from './ledger';
 import { buildEventStatement } from './events';
 import { horseDisplayName, type HorseRow } from './horses';
-import { buildNpcTrainingSeedStatements } from './training';
-import type { TrainingTracksConfig } from '../engines/training/factor';
+import { buildNpcTrainingSeedStatements, getHorseTrainingRows } from './training';
+import { highestTrainingLevel, type TrainingTracksConfig } from '../engines/training/factor';
 import { getBreedById } from './breeds';
 import { getKnowledgeForHorse } from './health';
 import { getShowSummary, horseClassRanksMap } from './shows';
@@ -418,11 +418,12 @@ export function buildSaleStatements(env: Env, params: SaleStatementParams): D1Pr
  * one-formula-not-two argument §4.1 makes for reusing scoreEntry at all.
  */
 export async function appraiseHorseForStable(env: Env, horse: HorseRow, stableId: number, gameDay: number, config: ConfigValues): Promise<Appraisal> {
-  const [breed, knowledge, summary, ranks] = await Promise.all([
+  const [breed, knowledge, summary, ranks, trainingRows] = await Promise.all([
     horse.breed_id ? getBreedById(env, horse.breed_id) : Promise.resolve(undefined),
     getKnowledgeForHorse(env, stableId, horse.id),
     getShowSummary(env, horse.id),
     horseClassRanksMap(env, horse.id),
+    getHorseTrainingRows(env, horse.id),
   ]);
 
   const ageGameDays = gameDay - horse.born_game_day;
@@ -462,6 +463,12 @@ export async function appraiseHorseForStable(env: Env, horse: HorseRow, stableId
     // Slice 0026 §1.5.
     isGelding: horse.sex === 'gelding',
     highestRank: highestRankHeld([...ranks.values()]),
+    // Slice 0027 §5.2. §5.2's own named asymmetry: a pure NPC-owned horse (never bought out, never
+    // trained by a player) has no horse_training rows at all, so this reads 0/Untrained here while
+    // judgeOneClass judges it at npc_level - left as-is per that section rather than growing a
+    // second ownership-derived read inside this function.
+    groundworkLevel: highestTrainingLevel(trainingRows, 'groundwork'),
+    inSaddleLevel: highestTrainingLevel(trainingRows, 'in_saddle'),
     params: config as AppraiseConfig,
   });
 }

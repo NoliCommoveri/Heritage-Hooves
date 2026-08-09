@@ -942,14 +942,36 @@ the lab addition above, field of 8, 200 judgings, `low` band, trainee = the fiel
 | Endurance | 16.0% | 22.5% | 22% | 58.7% |
 | Dressage | 10.0% | 18.0% | 27% | 62.4% |
 | Gaited Pleasure | *not yet measured* | — | — | — |
-| Three-Day Eventing | *not yet measured* | — | — | — |
+| Three-Day Eventing | 11.5% | 16.5% | 38% | 56.5% |
 
-**Gaited Pleasure and Eventing are both absent above** — Gaited Pleasure was never run through this
-table even for the original six-discipline draft, and Eventing joined the roster after this pass was
-taken. Eventing also carries `default_noise_sd = 11` (migration `0195`), a deliberately-elevated,
-directly-measured value rather than one derived by this table's method, so a re-run should read it as
-a genuine data point, not assume it should land in proportion with the other six. Re-running both
-before Groundwork/In-Saddle numbers are considered final is §12 phase 2's job, not this pass's.
+**Re-measured 2026-08-09, phase 2, against the real `training_tracks` config row** (migration `0201`,
+not the lab's own injected copy — `node docs/analysis/horse-lab.mjs training`): every number in this
+table, Quarter Horse conformation included, came back identical to the phase-1 pass above, which is
+the point of re-running it now that a real migration exists rather than a lab proposal. **Eventing's
+row is filled in above**, exactly as owed — no code change was needed to get it, since In-Saddle's
+mechanism is discipline-generic by construction (§2.1) and the `training` command already iterates
+every enabled discipline. Its head-to-head (56.5%) and share-of-spread (38%) both sit inside the
+range the other six occupy, so `default_noise_sd = 11` (migration `0195`, a directly-measured value
+rather than one derived by this table's method) is not producing an outlier result for training
+purposes specifically.
+
+**Gaited Pleasure stays unmeasured** — not a training gap, a lab one: `horse-lab.mjs`'s `training`
+command deliberately excludes any gaited discipline, because a field minted from one breed code has
+no guaranteed gaited horses to fill it with (gait is a genotype, not a breed property) — the same
+limitation `class`/`sweep` already document for themselves. Filling it in would mean minting a field
+with gait forced on, which is a lab change, not a training one.
+
+**§4's `npc_level` finding reconfirmed, not newly discovered.** `node docs/analysis/horse-lab.mjs
+training --field-training npc` shows the same shape across every discipline, not only conformation:
+an untrained player horse's win share roughly halves-to-quarters against a `npc_level` 2 field
+(Barrel Racing 11.0% → 4.0%, Show Jumping 11.0% → 5.5%, Dressage 10.0% → 5.5%, Eventing 11.5% → 7.0%).
+This was already flagged by this section before phase 2 (CLAUDE.md's own Training row records it);
+phase 2's job was to confirm it still holds against the real config and the full seven-discipline
+roster, which it does. **Left as an open operator decision, not changed here** — no player holds a
+horse yet (founding grants have not gone out), so there is no live game to protect from this today,
+and CLAUDE.md §2's rule against picking the easy option on an undecided question applies: whether to
+lower `npc_level` to 1 or 0 is the operator's call once real play shows whether day one actually
+needs it.
 
 **A fourth number this turned up, which §8 should weigh.** A flat percentage is worth very different
 absolute points per discipline, because the disciplines do not score on the same scale: a QH field's

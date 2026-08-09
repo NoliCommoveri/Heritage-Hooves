@@ -24,6 +24,7 @@ import {
   type ColourInferenceRow,
   type MareExclusion,
   type EvaluationSectionView,
+  type TrainingCardView,
 } from '../render/horses';
 import { eligibilityMessage, buildShowResultGroups, SHOW_RESULT_FETCH_LIMIT } from '../render/shows';
 import { isPermanentRefusal } from '../engines/showing/eligibility';
@@ -142,11 +143,14 @@ import {
 import { incidentsForHorse, treatOneIncident, openIncidentHorseIds, acuteCarePenaltyMapForHorses } from '../db/incidents';
 import { getEnabledDisciplines } from '../db/disciplines';
 import { trackOf } from '../engines/training/programmes';
+import { trainingWordFor } from '../engines/training/factor';
 import {
   getHorseTrainingRows,
   getInProgressTrainingProgramme,
+  getInProgressTrainingProgrammesForHorses,
   startTrainingProgramme,
   recordTrainingSession,
+  programmeLabel,
 } from '../db/training';
 import { buildEventStatement } from '../db/events';
 
@@ -386,6 +390,112 @@ async function buildEnterShowInfos(ctx: RequestContext, horse: HorseRow): Promis
   });
 }
 
+/**
+ * Slice 0027 §6.1: the Training card's data - mirrors horseTrainRoute's own refusal ladder (§3.1/
+ * §3.2) closely enough to give the same reasons, without re-deriving the "already at the top" or
+ * "already in progress" logic a second way (those live nowhere else, so this reads horse_training/
+ * training_programmes directly, exactly as the route does).
+ */
+async function buildTrainingCardView(
+  ctx: RequestContext,
+  horse: HorseRow,
+  ownerStable: StableRow,
+  canManage: boolean,
+  notices: { error?: string; notice?: string }
+): Promise<TrainingCardView> {
+  const tracks = ctx.config.values.training_tracks;
+  const [trainingRows, inProgress, enabledDisciplines, hasOpenIncident] = await Promise.all([
+    getHorseTrainingRows(ctx.env, horse.id),
+    getInProgressTrainingProgramme(ctx.env, horse.id),
+    getEnabledDisciplines(ctx.env),
+    openIncidentHorseIds(ctx.env, [horse.id]).then((ids) => ids.has(horse.id)),
+  ]);
+  const availability = availabilityForHorse(horse, ctx.config.values, ctx.world.game_day);
+  const notAvailableReason = !availability.available
+    ? availability.reason === 'at_pasture'
+      ? `${displayNameFor(horse)} is out at pasture and cannot train.`
+      : `${displayNameFor(horse)} is still settling in after coming home from pasture.`
+    : null;
+
+  if (inProgress) {
+    const track = trackOf(inProgress.programme_code);
+    const label = await programmeLabel(ctx.env, inProgress.programme_code);
+    const sessionDisabledReason =
+      notAvailableReason ??
+      (hasOpenIncident
+        ? `${displayNameFor(horse)} has an open incident and cannot train right now.`
+        : inProgress.last_session_tick_seq === ctx.world.tick_seq
+          ? 'Already worked today - the next session is available after the next tick.'
+          : null);
+
+    return {
+      horseId: horse.id,
+      canManage,
+      ...notices,
+      inProgress: {
+        label,
+        daysRemaining: Math.max(0, inProgress.due_game_day - ctx.world.game_day),
+        sessionsDone: inProgress.sessions_done,
+        sessionsForBonus: tracks[track].sessions_for_bonus_level,
+        sessionDisabledReason,
+      },
+      groundwork: { word: '', startCost: tracks.groundwork.programme_cost, blockedReason: null },
+      inSaddle: { rows: [], startCost: tracks.in_saddle.programme_cost, options: [], blockedReason: null },
+    };
+  }
+
+  const ageGameDays = ctx.world.game_day - horse.born_game_day;
+  const commonBlocked =
+    notAvailableReason ??
+    (hasOpenIncident
+      ? `${displayNameFor(horse)} has an open incident and cannot start training right now.`
+      : !canTakeOnCost(ownerStable.balance)
+        ? `${ownerStable.name} is ${String(Math.abs(ownerStable.balance))} in the red. Win a show, sell a horse, or ask a grown-up to add money first.`
+        : null);
+
+  const groundworkLevel = trainingRows.find((r) => r.programme_code === 'groundwork')?.level ?? 0;
+  const groundworkTop = tracks.groundwork.factors.length - 1;
+  const groundworkBlocked =
+    commonBlocked ??
+    (ageGameDays < tracks.groundwork.min_age_game_days
+      ? `${displayNameFor(horse)} is too young for this yet.`
+      : groundworkLevel >= groundworkTop
+        ? `${displayNameFor(horse)} already holds the top level in Groundwork.`
+        : null);
+
+  const inSaddleRows = enabledDisciplines.map((d) => {
+    const level = trainingRows.find((r) => r.programme_code === `saddle:${d.code}`)?.level ?? 0;
+    return { code: d.code, name: d.name, word: trainingWordFor(`saddle:${d.code}`, level, tracks), level };
+  });
+  const inSaddleTop = tracks.in_saddle.factors.length - 1;
+  const inSaddleTooYoung = ageGameDays < tracks.in_saddle.min_age_game_days;
+  const inSaddleOptions =
+    commonBlocked || inSaddleTooYoung ? [] : inSaddleRows.filter((r) => r.level < inSaddleTop).map((r) => ({ code: r.code, name: r.name }));
+  const inSaddleBlocked =
+    commonBlocked ??
+    (inSaddleTooYoung
+      ? `${displayNameFor(horse)} is too young for this yet.`
+      : inSaddleRows.length === 0
+        ? 'No discipline is open for training right now.'
+        : inSaddleOptions.length === 0
+          ? `${displayNameFor(horse)} already holds the top level in every open discipline.`
+          : null);
+
+  return {
+    horseId: horse.id,
+    canManage,
+    ...notices,
+    inProgress: null,
+    groundwork: { word: trainingWordFor('groundwork', groundworkLevel, tracks), startCost: tracks.groundwork.programme_cost, blockedReason: groundworkBlocked },
+    inSaddle: {
+      rows: inSaddleRows.map(({ name, word }) => ({ name, word })),
+      startCost: tracks.in_saddle.programme_cost,
+      options: inSaddleOptions,
+      blockedReason: inSaddleBlocked,
+    },
+  };
+}
+
 export async function stableHorsesRoute(ctx: RequestContext, stableId: number): Promise<Response> {
   const stable = await loadOwnedStable(ctx, stableId);
   if (stable instanceof Response) return stable;
@@ -430,9 +540,14 @@ export async function stableHorsesRoute(ctx: RequestContext, stableId: number): 
   const signsMapsByHorse = signsGameDayMapsByHorse(await getHorseConditionSigns(ctx.env, horses.map((h) => h.id)));
   // Slice 0026 §3.1: one query for the whole barn's highest ranks, not one per row.
   const highestRanks = await highestRanksForHorses(ctx.env, horses.map((h) => h.id));
+  // Slice 0027 §6.2: one query for the whole barn's in-progress training programmes, not one per row.
+  const inProgressTraining = await getInProgressTrainingProgrammesForHorses(ctx.env, horses.map((h) => h.id));
 
   const rows = await Promise.all(
-    horses.map(async (horse) => ({
+    horses.map(async (horse) => {
+      const availability = horse.status === 'alive' ? availabilityForHorse(horse, cfg, ctx.world.game_day) : null;
+      const trainingProgramme = inProgressTraining.get(horse.id) ?? null;
+      return {
       horse,
       description: describeHorseRow(horse, ctx.world.game_day, gameDaysPerYear, cfg.pattern_penetrance, creamTestedHorseIds.has(horse.id)),
       // Slice 0003 §7: a small badge on mares in season now, reusing horse.cycle_anchor_tick_seq
@@ -458,13 +573,23 @@ export async function stableHorsesRoute(ctx: RequestContext, stableId: number): 
       // Died/Retired away badge already covers it.
       ageModifier: horse.status === 'alive' ? ageModifierForHorse(horse.born_game_day, cfg, ctx.world.game_day) : null,
       // The location flag: one badge per row, so a barn with three horses out reads at a glance.
-      availability: horse.status === 'alive' ? availabilityForHorse(horse, cfg, ctx.world.game_day) : null,
+      availability,
       // Slice 0013 §8.2: null for an ended horse - care means nothing for a horse that isn't being
       // kept anymore, and stableHorsesWithDead's rows never had their care columns written for one.
       care: horse.status === 'alive' ? careCardViewFor(horse, stable.feed_level, cfg, ctx.world.game_day) : null,
       listingPrice: openListings.get(horse.id)?.price ?? null,
       highestRank: highestRanks.get(horse.id),
-    }))
+      // Slice 0027 §6.2: "In training" while a programme runs, "Session ready" when one is available
+      // this tick - the tick cap (§3.2, recordTrainingSession's own guarded UPDATE) is what keeps the
+      // second badge from appearing more than three times a day per horse.
+      inTraining: trainingProgramme !== null,
+      sessionReady:
+        trainingProgramme !== null &&
+        trainingProgramme.last_session_tick_seq !== ctx.world.tick_seq &&
+        (availability?.available ?? false) &&
+        !openIncidentIds.has(horse.id),
+      };
+    })
   );
 
   // Slice 0013 §8.2: the barn-wide summary line ("3 due for the farrier..."), counted from the same
@@ -1113,6 +1238,13 @@ export async function horsePageRoute(ctx: RequestContext, horseId: number): Prom
         : params.get('care_done') === 'management'
           ? 'Management plan booked.'
           : undefined;
+  // Slice 0027 §6.1: the Training card's own notices, the same three outcomes horseTrainRoute redirects with.
+  const trainError = params.get('train_error') ?? undefined;
+  const trainNotice = params.get('training_started')
+    ? 'Training started.'
+    : params.get('training_session_done')
+      ? 'Session done.'
+      : undefined;
 
   let loci: LocusRow[] | undefined;
   if (isAdmin) loci = await getLoci(ctx.env);
@@ -1147,6 +1279,11 @@ export async function horsePageRoute(ctx: RequestContext, horseId: number): Prom
   ]);
   const recentShowResultGroups = buildShowResultGroups(recentResultsRaw, gameDaysPerYear, currentRanks);
   const enterShow = canManage ? await buildEnterShowInfos(ctx, horse) : [];
+  // Slice 0027 §6.1: the Training card. Owner or admin only reach this route at all (the redirect at
+  // the top sends anyone else to /world/horses/:id); it is null for an ended horse the same way Care
+  // is (§3.4 - training does not run once a horse has left), and canManage alone (not owner) gates
+  // the buttons within it, mirroring careCard's own split between "read" and "act".
+  const training = horse.status === 'alive' ? await buildTrainingCardView(ctx, horse, ownerStable, canManage, { error: trainError, notice: trainNotice }) : null;
   const health = await healthRowsFor(ctx, owner, isAdmin, ownerStable.id, horse.id, genotype);
   // Slice 0014 §5.3: the Management section, and the delta it feeds into the Care card's own
   // modifier so the number shown here matches what a show would actually apply.
@@ -1287,6 +1424,7 @@ export async function horsePageRoute(ctx: RequestContext, horseId: number): Prom
       enterShow,
       enterShowError,
       enterShowNotice,
+      training,
       ageState: ageState({ bornGameDay: horse.born_game_day, naturalDeathGameDay: horse.natural_death_game_day, status: horse.status }, ctx.world.game_day, ctx.config.values),
       canManage,
       // The location flag. Null for an ended horse - the card renders nothing for one, the same way

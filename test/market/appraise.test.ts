@@ -1,8 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { appraise, type AppraiseConfig, type AppraiseParams } from '../../src/engines/market/appraise';
 import type { IdealVector } from '../../src/engines/showing/score';
+import type { TrainingTracksConfig } from '../../src/engines/training/factor';
 
 // Slice 0017 §14 tests 1-3. The engine is pure, so none of this needs a database.
+
+// Slice 0027 §5.2/§9 test 11. Both tracks seeded with the real shipped shape (migration 0201) -
+// only market_factors and words are read by appraise(), but AppraiseConfig's training_tracks is
+// typed as the whole blob, so a test config has to be a genuine one.
+const TRAINING_TRACK = {
+  words: ['Untrained', 'Two', 'Three', 'Four', 'Five'],
+  factors: [1.0, 1.02, 1.035, 1.05, 1.06],
+  programme_cost: 250,
+  programme_game_days: 90,
+  sessions_for_bonus_level: 5,
+  min_age_game_days: 360,
+  npc_level: 2,
+  market_factors: [1.0, 1.03, 1.06, 1.1, 1.14],
+  workload_programme: 1,
+  workload_session: 0.5,
+  effectiveness_spread: 0.02,
+};
+const TRAINING_TRACKS: TrainingTracksConfig = { groundwork: TRAINING_TRACK, in_saddle: TRAINING_TRACK };
 
 const CONFIG: AppraiseConfig = {
   // agePerformanceModifier's own config (slice 0014's live values).
@@ -33,6 +52,8 @@ const CONFIG: AppraiseConfig = {
   // Slice 0026 §1.5.
   market_gelding_factor: 0.75,
   market_rank_factors: { novice: 1.0, open: 1.15, champion: 1.35 },
+  // Slice 0027 §5.2.
+  training_tracks: TRAINING_TRACKS,
 };
 
 const IDEAL: IdealVector = {
@@ -58,6 +79,8 @@ function baseline(overrides: Partial<AppraiseParams> = {}): AppraiseParams {
     hasPattern: false,
     isGelding: false,
     highestRank: 'novice',
+    groundworkLevel: 0,
+    inSaddleLevel: 0,
     params: CONFIG,
     ...overrides,
   };
@@ -134,9 +157,11 @@ describe('appraise: never reads the lifespan (§4.2, §14.2)', () => {
       'ageGameDays',
       'expressed',
       'falloff',
+      'groundworkLevel',
       'hasPattern',
       'highestRank',
       'ideal',
+      'inSaddleLevel',
       'isFailing',
       'isGelding',
       'knownHiddenColourAlleleCount',
@@ -254,5 +279,33 @@ describe('appraise: gelding and show rank', () => {
     const intactChampion = appraise(baseline({ isGelding: false, highestRank: 'champion' })).value;
     const geldedChampion = appraise(baseline({ isGelding: true, highestRank: 'champion' })).value;
     expect(intactChampion).toBeGreaterThan(geldedChampion);
+  });
+});
+
+// Slice 0027 §5.2/§9 test 11: "appraise() on two identical horses differing only in highest
+// training level returns the higher value for the trained one, in each track independently."
+describe('appraise: training (§5.2)', () => {
+  it('a horse with a Groundwork level appraises higher than an untrained one, in Groundwork alone', () => {
+    const untrained = appraise(baseline({ groundworkLevel: 0 })).value;
+    const trained = appraise(baseline({ groundworkLevel: 4 })).value;
+    expect(trained).toBeGreaterThan(untrained);
+  });
+
+  it('a horse with an In-Saddle level appraises higher than an untrained one, in In-Saddle alone', () => {
+    const untrained = appraise(baseline({ inSaddleLevel: 0 })).value;
+    const trained = appraise(baseline({ inSaddleLevel: 4 })).value;
+    expect(trained).toBeGreaterThan(untrained);
+  });
+
+  it('the two tracks compound: trained at both is worth more than trained at either alone', () => {
+    const groundworkOnly = appraise(baseline({ groundworkLevel: 4, inSaddleLevel: 0 })).value;
+    const both = appraise(baseline({ groundworkLevel: 4, inSaddleLevel: 4 })).value;
+    expect(both).toBeGreaterThan(groundworkOnly);
+  });
+
+  it('an Untrained horse (level 0) draws no Groundwork/In-Saddle reason line', () => {
+    const labels = appraise(baseline()).factors.map((f) => f.label);
+    expect(labels).not.toContain('Groundwork');
+    expect(labels).not.toContain('In-Saddle');
   });
 });

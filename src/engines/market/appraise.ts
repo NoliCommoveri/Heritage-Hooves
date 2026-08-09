@@ -22,6 +22,7 @@ import { scoreEntry, type IdealVector } from '../showing/score';
 import { agePerformanceModifier, type AgeModifierConfig } from '../ageing/performance';
 import type { TraitCode } from '../genetics/polygenic';
 import type { ShowRank } from '../showing/eligibility';
+import type { TrainingTracksConfig, TrainingTrackConfig } from '../training/factor';
 
 /** The seller's own knowledge results for this horse - what they have paid to learn, never what is
  * true (slice 0017 §2.3). An untested condition is simply absent from this list and changes
@@ -66,6 +67,13 @@ export interface AppraiseParams {
   /** Slice 0026 §1.5. The horse's own highest rank held across every horse_class_ranks row -
    * 'novice' (the caller's own default) when it holds none. */
   highestRank: ShowRank;
+  /** Slice 0027 §5.2: the horse's own highest level in each training track (highestTrainingLevel,
+   * src/engines/training/factor.ts), 0 for a horse with no row there yet. Groundwork and In-Saddle
+   * multiply separately and compound - "a horse Polished at both is worth more than one Polished at
+   * either" - and In-Saddle takes the best row rather than summing every discipline (§5.2's own
+   * asymmetry: a second discipline is worth something to its owner, nearly nothing to a buyer). */
+  groundworkLevel: number;
+  inSaddleLevel: number;
   params: AppraiseConfig;
 }
 
@@ -96,6 +104,11 @@ export interface AppraiseConfig extends AgeModifierConfig {
   market_gelding_factor: number;
   /** Slice 0026 §1.5. Keyed by the horse's own highest held show rank. */
   market_rank_factors: Record<ShowRank, number>;
+  /** Slice 0027 §5.2: read directly rather than flattened into two more top-level keys - both
+   * tracks' `market_factors` arrays live here already (the same blob `trainingFactorFor` reads),
+   * indexed by the horse's own highest level in that track. Effectiveness never enters this term
+   * (§5.2's own words: "a scoring-only texture, not a claim about the horse's resale value"). */
+  training_tracks: TrainingTracksConfig;
 }
 
 export interface AppraisalFactor {
@@ -170,7 +183,14 @@ export function appraise(input: AppraiseParams): Appraisal {
   const rank = c.market_rank_factors[input.highestRank] ?? 1;
   if (input.highestRank !== 'novice') factors.push({ label: 'Show rank', detail: `has reached ${input.highestRank} in at least one class` });
 
-  const raw = base * youth * age.modifier * failing * health * record * colour * pattern * gelding * rank * c.market_price_multiplier;
+  // Slice 0027 §5.2: the two training factors compound, and each is named only when it's above 1 -
+  // an Untrained horse (level 0, factor 1.0 by §2.2's own "no training penalty" rule) says nothing.
+  const groundwork = trainingMarketFactor(c.training_tracks.groundwork, input.groundworkLevel);
+  if (input.groundworkLevel > 0) factors.push({ label: 'Groundwork', detail: `${trainingWord(c.training_tracks.groundwork, input.groundworkLevel)} in hand` });
+  const inSaddle = trainingMarketFactor(c.training_tracks.in_saddle, input.inSaddleLevel);
+  if (input.inSaddleLevel > 0) factors.push({ label: 'In-Saddle', detail: `${trainingWord(c.training_tracks.in_saddle, input.inSaddleLevel)} under saddle` });
+
+  const raw = base * youth * age.modifier * failing * health * record * colour * pattern * gelding * rank * groundwork * inSaddle * c.market_price_multiplier;
   const value = Math.max(c.market_min_value, Math.round(raw / 10) * 10);
 
   return { value, factors, qualityUnknown: !hasIdeal };
@@ -241,6 +261,19 @@ function colourFactor(visibleColour: string, hiddenCount: number, c: AppraiseCon
 function colourDetail(visibleColour: string, hiddenCount: number): string {
   if (hiddenCount === 0) return visibleColour;
   return `${visibleColour}; carries ${String(hiddenCount)} tested colour allele${hiddenCount === 1 ? '' : 's'} that don't show`;
+}
+
+/** Slice 0027 §5.2: the same clamp-to-last-entry forgiveness trainingFactorFor uses, duplicated
+ * rather than imported to keep this a plain number lookup - the engine already owns
+ * TrainingTrackConfig's shape via the import above. */
+function trainingMarketFactor(track: TrainingTrackConfig, level: number): number {
+  const clamped = Math.max(0, Math.min(level, track.market_factors.length - 1));
+  return track.market_factors[clamped];
+}
+
+function trainingWord(track: TrainingTrackConfig, level: number): string {
+  const clamped = Math.max(0, Math.min(level, track.words.length - 1));
+  return track.words[clamped];
 }
 
 function recordDetail(wins: number, topThree: number): string {

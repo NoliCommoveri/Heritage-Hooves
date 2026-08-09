@@ -110,23 +110,20 @@ otherwise:
 
 If an idea needs one of those moved, that is a conversation and then a slice, not a flag.
 
-## Training — the one thing here that is not built yet
+## Training — built 2026-08-09 (migrations 0197-0201)
 
-Slice 0027 (training) is **specified and not built**. There is no `src/engines/training/` to import
-and no `training_tracks` row in config, so for this one system the lab does what it refuses to do
-anywhere else: it carries a copy. `docs/analysis/lab/training.mts` holds the slice's own proposed
-numbers and its own proposed engine, and injects them into config when the migrations have not
-seeded a real blob.
+Slice 0027 landed in two sessions: phase 1 (data, engine, scoring) and phase 2 (workload, appraisal,
+the two screens). `docs/analysis/lab/training.mts` still carries a copy of the slice's proposed
+numbers and its own copy of the engine's shape, but the numbers half is now **inert** —
+`ensureTrainingTracks` only injects its copy when config has no `training_tracks` row, and the real
+migration always seeds one, so every command already reads the shipped config. A training number out
+of this lab is therefore a real measurement, exactly like everything else here: the real genetics,
+the real breeds, the real judges, the real scorers, the real noise, and now the real training tracks.
 
-Two things keep that honest:
-
-- **Every run header says so**, in one line, so a training number is never mistaken for a
-  measurement of the shipped game.
-- **The copy expires by itself.** The moment migration 0197 seeds a `training_tracks` blob, the lab
-  reads that instead and the copy is never used again — no edit anywhere.
-
-Everything *else* in a training measurement is the real thing: the real genetics, the real breeds,
-the real judges, the real scorers, the real noise.
+Owed, not done: the engine half of that file (`trainingProgrammeForClass` / `trackOf` /
+`trainingFactorFor`) is still a hand-kept copy of `src/engines/training/programmes.ts` and
+`factor.ts` rather than an import of them - a one-line-per-import cleanup, see that file's own
+header.
 
 ### What you can ask it
 

@@ -84,12 +84,13 @@
 //   --day <n>             The game day everything is read at. Default 3600 (game year 10).
 //   --state <path>        Use a different state file, so two barns can sit side by side.
 //
-// ONE THING HERE IS NOT YET REAL. Slice 0027 (training) is specified and not built, so there is no
-// src/engines/training/ to import and no `training_tracks` row in config. docs/analysis/lab/
-// training.mts carries the slice's own proposed blob and injects it into config when the migrations
-// have not seeded one, so --set reaches it through the ordinary path and the whole scaffold expires
-// by itself the day migration 0197 lands. Every run header says so out loud. Read that file's
-// header before quoting a training number as a measurement of the shipped game.
+// TRAINING IS NOW REAL (migrations 0197-0201, landed 2026-08-09). docs/analysis/lab/training.mts
+// still carries a copy of slice 0027 §2.2's proposed blob, but ensureTrainingTracks only injects it
+// when config has no `training_tracks` row of its own - against the shipped migrations that is
+// never, so every run header's silence on the point (no "proposed" warning) is itself the proof a
+// training number below is a measurement of the real game, not a proposal. The scaffold is inert
+// rather than deleted (see that file's header for why it was left rather than pulled), but nothing
+// here needs editing for it to read correctly.
 //
 // WHAT THIS TOOL CANNOT CHANGE. --set reaches live config, which is most of the tuning surface but
 // not all of it. These are structural, in code, and changing them means editing src/ and running the
