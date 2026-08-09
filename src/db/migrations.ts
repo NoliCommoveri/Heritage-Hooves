@@ -192,6 +192,7 @@ import m0191 from '../../migrations/0191_ability_modifier_ratchet_and_noise.sql'
 import m0192 from '../../migrations/0192_zero_ability_bias.sql';
 import m0193 from '../../migrations/0193_seed_discipline_eventing.sql';
 import m0194 from '../../migrations/0194_config_show_discipline_classes_per_show_eventing.sql';
+import m0195 from '../../migrations/0195_eventing_noise_increase.sql';
 
 export interface MigrationFile {
   name: string;
@@ -400,6 +401,7 @@ export const MIGRATIONS: MigrationFile[] = [
   { name: '0192_zero_ability_bias.sql', sql: m0192 },
   { name: '0193_seed_discipline_eventing.sql', sql: m0193 },
   { name: '0194_config_show_discipline_classes_per_show_eventing.sql', sql: m0194 },
+  { name: '0195_eventing_noise_increase.sql', sql: m0195 },
 ];
 
 const MIGRATIONS_TABLE = 'd1_migrations';
