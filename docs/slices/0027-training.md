@@ -47,15 +47,18 @@ reasons.
    than repaired (§10.2).
 5. **Training now multiplies *after* slice 0029's ability window clamp**, deliberately. Stated in
    §2.3 so nobody later reads the window as absolute and "fixes" it.
-6. **`npc_training_level = 2` is a difficulty increase applied to horses the children already
-   own**, measured against slice 0028 §3.2's day-one competitiveness table. §4 now says so and
-   flags it as an operator decision rather than a tuning default.
+6. **`npc_training_level = 2` stands, but slice 0028 §3.2's competitiveness table must be re-run
+   with it applied before shipping.** It was briefly flagged as a difficulty increase on horses the
+   children already owned; the 2026-08-09 world reset means nobody owns one, so it is a starting
+   condition rather than a change. The measurement is still owed — §4.
 7. **The appraisal asymmetry in §5.2**: an NPC horse's training level is derived from ownership and
    stored nowhere, so `appraise()` reads it as Untrained while the judge reads it as level 2.
 
-**Scheduling.** Training adds no genotype and reads none, so it is **independent of the world reset
-that slices 0028 and 0029 are both still waiting on** (0028 §8, 0029 §8). It can land on either
-side of it without changing anything. Do not let it ride that reset or delay for it.
+**Scheduling.** Training adds no genotype and reads none, so it never needed the world reset slices
+0028 and 0029 were waiting on. **That reset ran on 2026-08-09** and no player currently holds a
+horse, which removes the one scheduling constraint this slice had: there is no existing stock for
+`npc_training_level` to devalue (§4), and the numbers below now describe the first horses the
+children will own rather than a change made under them.
 
 ---
 
@@ -431,31 +434,24 @@ is.** Keep it as data and keep it easy to change — CLAUDE.md's closing warning
 Setting it to 0 makes training a pure player advantage; setting it to 4 makes the field permanently
 Polished and training a treadmill players run to stay level. Neither is the intent; 2 is.
 
-**Flagged 2026-08-09 for the operator, before building. Shipping this at 2 is a difficulty increase
-applied to horses the children already own.** Slice 0028 §3.2 measured a founding horse as
-*"competitive in Novice on day one — a ribbon in half its starts"* (21% wins, 52% top-3), and it
-measured that with **no training on either side**, because training did not exist. Seeding
-`npc_training_level = 2` makes every computer horse in every field about 2.5 raw points better the
-morning it deploys, against a merit spread of 4.93 across a same-band field (§2.2) — a child's
-existing untrained stock gets visibly worse at nothing they did, and stays worse until they pay 250
-and a turn per horse per programme.
+**Reviewed 2026-08-09, and 2 stands.** This was briefly flagged as needing an operator decision, on
+the grounds that seeding `npc_training_level = 2` makes every computer horse about 2.5 raw points
+better the morning it deploys — against a same-band merit spread of only 4.93 points (§2.2) — so
+the children's existing untrained stock would get visibly worse at nothing they did. **That concern
+does not apply.** The world reset slices 0028 and 0029 were waiting on ran on 2026-08-09 and no
+player holds a horse; founding grants have not gone out. There is no legacy stock to devalue, so
+the number is a starting condition rather than a change, which is the one situation where shipping
+it at its intended value costs nothing.
 
-That is exactly what §10.1 intended (*"one programme, run properly, is what it costs to draw level
-with the computer field"*), so it is a real design position and not an accident. But it was taken
-against the old engine and before rank brackets existed, and it is the kind of change a child
-notices as *"I used to place and now I don't."* Three options, worth putting to the operator rather
-than defaulting:
-
-- **Ship at 2**, as specified. Cleanest statement of intent; costs the children a visible step
-  backwards on day one.
-- **Ship at 0 and raise it** once the household has trained a few horses. Training is pure upside
-  first, and the field catches up when nobody is startled by it. Costs nothing structurally — it is
-  one config edit at `/admin/config`, which is the whole reason it is a live tunable.
-- **Ship at 1** (Started, +2%) as a halfway house.
-
-Whichever is chosen, **re-run slice 0028 §3.2's competitiveness table with it applied** — that
-table is the household's only measured statement of how hard the game is, and this number moves
-every row of it.
+**One measurement is still owed, and it is not optional.** Slice 0028 §3.2 measured a founding
+horse as *"competitive in Novice on day one — a ribbon in half its starts"* (21% wins, 52% top-3),
+and it measured that with **no training on either side**, because training did not exist. Seeding
+this at 2 moves every row of that table. Since it now describes the first horses the children will
+ever own, **re-run §3.2's competitiveness table with `npc_training_level` applied before shipping**
+— it is the household's only measured statement of how hard the game is, and a freshly granted
+founding horse losing its day-one Novice competitiveness is the exact failure this slice is
+supposed to avoid. If the re-run says day one is no longer competitive, the fix is this number, not
+the ladder.
 
 ---
 
