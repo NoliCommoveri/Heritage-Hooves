@@ -1,16 +1,18 @@
 # Slice 0029 — Ability genetics
 
-**Status:** built (engine substrate 2026-08-09 session 1; generation-side wiring, admin editor, and
-the Ability card's breed-range line session 2, same day). **The world reset in §8 has not run** —
-still needs the operator, same as §8 says; no living horse has an ability-locus genotype yet.
+**Status: built and live, 2026-08-09.** Engine substrate session 1; generation-side wiring, admin
+editor and the Ability card's breed-range line session 2, same day. **The world reset in §8 HAS now
+run** — reported by the operator in conversation on 2026-08-09, the same reset slice 0028 §8 needed,
+exactly as §8 below asked (one reset between the two). No player currently holds a horse; founding
+grants are the next step. Every horse minted from here carries a full ability-locus genotype, so this
+slice now reaches real play.
 
 **Read `docs/slices/0028-conformation-genetics.md` §2 before this document.** This slice is the
 ability-trait counterpart of that one, and it deliberately does *not* copy it. Where it departs, §2.1
 says why.
 
-**Do not build this before slice 0028's world reset (§8 of that document) has run.** That reset is
-still outstanding. This slice needs the same reset, and the two must ride *one* reset between them —
-see §8 below.
+~~**Do not build this before slice 0028's world reset (§8 of that document) has run.**~~ **Done.**
+Both slices were built first and then rode one reset between them, which is what §8 below asked for.
 
 ---
 
@@ -208,6 +210,12 @@ so **no change to the show barn is needed** for "champion-level NPCs on average 
 low-band and 2–3-generation stock" to hold. It falls out of the band specs.
 
 ### 2.5 The ratchet, aimed at the ceiling — and restricted to the breed's top three
+
+**The allele-selection rule in this section was superseded before it was built. Read
+`docs/slices/0029a-addendum-the-ratchets-allele-selection-rule.md` for what actually ships inside a
+ratchet event** — the worst allele always moves one rung, plus two independent with-replacement
+draws among the other three, three rungs in total. Everything else here (which traits are eligible,
+the care/no-care split, the ceiling clamp) is untouched by that addendum and stands as written.
 
 Same shape as `applyBaselineRatchet` / `applyCareRatchet`, and it **replaces nothing** — a bred foal
 gets both the conformation ratchet and this one, since they touch disjoint loci.
@@ -483,6 +491,14 @@ row). This slice does not close that; it sidesteps it by measuring ability in it
 This slice needs one, for the same reason slice 0028 does: no living horse has an ability-locus
 genotype, so nothing here reaches a real family horse until every horse is regenerated.
 
+**Done, 2026-08-09 — and the scheduling decision this section called the most valuable thing in the
+document was taken correctly.** Both slices were built before the reset fired, so the two changes
+rode one reset rather than two. The operator ran it and reported it in conversation; no player holds
+a horse at the moment, and founding grants are the remaining step (slice 0028 §8: grant the batches
+*after* the migrations land, never before, because `import_offers` snapshots the band).
+
+The original text follows, since it is the reasoning that produced the right call.
+
 **Slice 0028's reset has not run yet.** Build this slice *before* that reset fires and both changes
 ride one reset; build it after and the operator spends a second one on the children's stock inside a
 fortnight. **That is the single scheduling decision in this document and it is worth more than
@@ -514,8 +530,8 @@ horse is *for*, leaking no truth the ability test has not already been paid for 
 about the breed, never about the horse). Omitted entirely for a cross or a breed with no window,
 rather than guessed at.
 
-**9.3 — SUPERSEDED by the addendum ("Addendum to Slice 0029 — the ratchet's allele-selection rule",
-2026-08-08). `ability_ratchet_rungs` was never seeded; §2.5's original "worst allele only" wording
+**9.3 — SUPERSEDED by the addendum, `docs/slices/0029a-addendum-the-ratchets-allele-selection-rule.md`
+(written 2026-08-08, committed 2026-08-09). `ability_ratchet_rungs` was never seeded; §2.5's original "worst allele only" wording
 never shipped.** The addendum replaces the single scalar with two config values —
 `ability_ratchet_worst_rungs` (1) and `ability_ratchet_random_draws` (2), three rungs total per event
 — and its own §4 measured that rule against three alternatives before adopting it. See the addendum

@@ -19,9 +19,10 @@ automatically, whether or not anyone paid for anything. Prenatal care's real eff
 that free one-gene move with three *different* genes each moving one rung, rather than doubling up on
 the same one. §2.7 below is rewritten to describe what actually shipped; the original "two rungs, one
 trait" text is gone rather than kept as a superseded alternative, per this document's own header rule.
-**Not yet done:** the world reset this needs (§8) has not been run — no living horse carries a
-type-locus genotype yet, so none of this reaches a real family horse until that happens, and it must
-not be run without asking the operator first. §9 open questions 1, 2 and 4 were resolved during the
+**The world reset this needs (§8) HAS now been run** — 2026-08-09, reported by the operator in
+conversation, and it carried slice 0029's identical requirement in the same run, which is what that
+slice's §8 asked for. No player holds a horse at the moment; founding grants are the remaining step,
+and per §8 they must go out *after* the migrations, never before. §9 open questions 1, 2 and 4 were resolved during the
 build (see §9); questions 3 and 5 are still genuinely open.
 
 Measured throughout by `docs/analysis/breeding-lab.mjs`, which models both engines
@@ -600,6 +601,12 @@ Next free is `0177`. Each registered in `src/db/migrations.ts` (CLAUDE.md §8).
 
 ## 8. The cost, and how it lands
 
+**Run 2026-08-09.** The operator reported it in conversation. It carried slice 0029's identical
+requirement in the same run — one reset for both slices, as 0029 §8 asked. No player holds a horse
+at the moment, and **founding grants are the remaining step**: per the paragraph below they go out
+*after* the migrations, never before, because `import_offers` snapshots the band. The reasoning that
+justified spending a second reset follows, unchanged.
+
 **This needs a world reset.** No living horse has a type-locus genotype, and the missing-locus rule
 would read them all as the middle rung — every horse in the game identical and off-type. A backfill
 deriving each horse's pair from its expressed value does not work: today's values are centred on 50,
@@ -636,9 +643,10 @@ of this slice and it is worth naming plainly to the operator before anything is 
 4. ~~Split `ability_noise_sd` off, or accept the tightening?~~ **Resolved, built.** Migration `0179`
    splits it: `conformation_noise_sd` drops to 0.5 (conformation traits only), `ability_noise_sd`
    holds the old shared value of 6, so ability/discipline noise is unchanged by this slice.
-5. **Confirm the second reset** (§8), and that founding grants go out afterwards. **Still open — not
-   run.** No living horse carries a type-locus genotype; nothing in this slice reaches a real family
-   horse until the operator confirms the reset and it is run.
+5. ~~**Confirm the second reset** (§8), and that founding grants go out afterwards.~~ **Resolved —
+   run 2026-08-09.** The operator confirmed and ran it, carrying slice 0029's identical requirement
+   in the same reset. No player holds a horse at the moment; **founding grants are the one part of
+   this question still outstanding**, and they must be granted after the migrations, never before.
 
 ---
 
