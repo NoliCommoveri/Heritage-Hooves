@@ -14,7 +14,7 @@
 // So this file carries two things, and it is worth being precise about which is which:
 //
 //   1. THE NUMBERS (DEFAULT_TRAINING_TRACKS). A copy of slice 0027 §2.2's proposed config blob.
-//      This copy is used ONLY while config has no `training_tracks` key. The moment migration 0197
+//      This copy is used ONLY while config has no `training_tracks` key. The moment migration 0201
 //      seeds one, ensureTrainingTracks stops injecting and every command reads the real row - no
 //      edit here. That is the drift guard: this copy expires by itself.
 //
@@ -35,7 +35,15 @@
 //     them, and nothing measures them. They are a pace-and-price question, not a balance question.
 //   - `market_factors` (§5.2). appraise() is not in the lab.
 //   - `workload_programme` / `workload_session` (§5.1). Incidents are not in the lab.
-// Those three groups are real tunables and this tool is silent on them. Only `factors` and
+//   - `effectiveness_spread` (§2.5, decision 6 - added 2026-08-09, after this file was first
+//     written). It is carried here so --set and `world` can reach it, same as the pace-and-price
+//     group above, but no command draws from it: the lab has no per-programme rng_seed to derive
+//     from (it measures a nominated horse at a chosen level, not a specific enrolment), and the
+//     band is deliberately half a ladder rung - too small to show up against 200-400 judgings of
+//     sampling noise anyway. Head-to-head win-share numbers from this file are therefore a
+//     same-effectiveness comparison; the real game's per-programme roll is not part of what's
+//     being measured here.
+// Those four groups are real tunables and this tool is silent on them. Only `factors` and
 // `npc_level` change who wins a class, and those are the two the lab measures.
 
 import type { ClassKind } from './shows.mts';
@@ -53,12 +61,14 @@ export interface TrainingTrack {
   market_factors: number[];
   workload_programme: number;
   workload_session: number;
+  /** §2.5, decision 6 - carried but not drawn from; see the file header. */
+  effectiveness_spread: number;
 }
 
 export type TrainingTracks = Record<TrackName, TrainingTrack>;
 
 /**
- * Slice 0027 §2.2's proposed defaults, verbatim, and migration 0197's intended payload. Used only
+ * Slice 0027 §2.2's proposed defaults, verbatim, and migration 0201's intended payload. Used only
  * when config has no `training_tracks` key of its own - see this file's header.
  *
  * The two tracks are seeded IDENTICAL on purpose. That is the honest starting position (nothing has
@@ -77,6 +87,7 @@ export const DEFAULT_TRAINING_TRACKS: TrainingTracks = {
     market_factors: [1.0, 1.03, 1.06, 1.1, 1.14],
     workload_programme: 1,
     workload_session: 0.5,
+    effectiveness_spread: 0.02,
   },
   in_saddle: {
     words: ['Untrained', 'Started', 'Working', 'Schooled', 'Polished'],
@@ -89,6 +100,7 @@ export const DEFAULT_TRAINING_TRACKS: TrainingTracks = {
     market_factors: [1.0, 1.03, 1.06, 1.1, 1.14],
     workload_programme: 1,
     workload_session: 0.5,
+    effectiveness_spread: 0.02,
   },
 };
 
