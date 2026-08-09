@@ -43,8 +43,16 @@
 //                                     Colour and pattern census in detail.
 //   class     <conformation:CODE | discipline:CODE | ability:TRAIT>
 //             [--n 8] [--band] [--repeat 200] [--care 1.0] [--use-barn]
-//                                     Judge a class through the real scorer. Reports who wins, and
-//                                     how often the best horse actually does.
+//             [--training <level>] [--field-training <level>] [--trainee <merit rank>]
+//                                     Judge a class through the real scorer. Reports who wins, how
+//                                     often the best horse actually does, and what each rung of the
+//                                     training ladder is worth against THIS field.
+//   training  [--breed QH] [--discipline <code>] [--n 8] [--repeat 200]
+//             [--field-training <level>] [--trainee <rank>]
+//                                     Both training ladders against the fields they compete in, one
+//                                     row per class. Slice 0027 decision 5 and §10.2/§11.2.
+//   noise     [--n 400] [--band]      Every discipline's measured population spread against the
+//                                     noise SD it carries. Slice 0027 §11.3.
 //   programme [--breed <code>] [--gens 6] [--runs 60] [--foals 4] [--barn 6] [--care]
 //             [--select conformation|ability|both]
 //                                     Breed a line forward N generations and watch it climb.
@@ -67,6 +75,7 @@
 //                           breeds.QH.ability.speed.ceiling=98        that breed's ability window
 //                           breeds.QH.ideal.shoulder_angle.target=66  that breed's standard
 //                           breeds.QH.aptitude.barrels=1.10           that breed's aptitude
+//                           training_tracks.groundwork.factors=[...]  a training ladder (see below)
 //
 //                         The first three are things the operator can already change at
 //                         /admin/config. The breed and discipline ones are table columns, so trying
@@ -74,6 +83,13 @@
 //   --seed <n>            Base seed. Same seed, same numbers, always (CLAUDE.md §5.2).
 //   --day <n>             The game day everything is read at. Default 3600 (game year 10).
 //   --state <path>        Use a different state file, so two barns can sit side by side.
+//
+// ONE THING HERE IS NOT YET REAL. Slice 0027 (training) is specified and not built, so there is no
+// src/engines/training/ to import and no `training_tracks` row in config. docs/analysis/lab/
+// training.mts carries the slice's own proposed blob and injects it into config when the migrations
+// have not seeded one, so --set reaches it through the ordinary path and the whole scaffold expires
+// by itself the day migration 0197 lands. Every run header says so out loud. Read that file's
+// header before quoting a training number as a measurement of the shipped game.
 //
 // WHAT THIS TOOL CANNOT CHANGE. --set reaches live config, which is most of the tuning surface but
 // not all of it. These are structural, in code, and changing them means editing src/ and running the
@@ -91,9 +107,19 @@ import { CONFORMATION_TRAITS, ABILITY_TRAITS } from '../../src/engines/conformat
 import { nearestRung, RUNG_COUNT, REACH_RUNGS } from '../../src/engines/conformation/typeGene';
 import { CONFORMATION_LABEL_TEXT, type ConformationLabel } from '../../src/engines/conformation/labels';
 import type { TraitCode } from '../../src/engines/genetics/polygenic';
-import { loadWorld, requireBreed, breedsInPlay, REPO_ROOT, UNREAD_CONFIG_KEYS, type World, type LabBreed } from './lab/world.mts';
+import { loadWorld, requireBreed, requireDiscipline, breedsInPlay, REPO_ROOT, UNREAD_CONFIG_KEYS, type World, type LabBreed } from './lab/world.mts';
 import { mintFounding, breedFoals, conformationOf, abilityOf, colourOf, ageYears, ageGameDays, type LabHorse } from './lab/horses.mts';
-import { buildClass, judgeClass, eligibleForClass, type ClassKind } from './lab/shows.mts';
+import { buildClass, judgeClass, eligibleForClass, type ClassKind, type LabClass } from './lab/shows.mts';
+import {
+  trainingProgrammeForClass,
+  trainingFactorFor,
+  trainingWordFor,
+  trackOf,
+  trackConfig,
+  topLevel,
+  parseTrainingLevel,
+  marketFactorFor,
+} from './lab/training.mts';
 import { heading, subheading, table, num, pct, stats, bar, pad } from './lab/format.mts';
 
 // ===========================================================================================
@@ -212,8 +238,22 @@ function runHeader(world: World, options: Options): string {
       if (UNREAD_CONFIG_KEYS[o.path]) lines.push(`    !! ${o.path} IS NOT READ BY THE GAME: ${UNREAD_CONFIG_KEYS[o.path]}`);
     }
   }
+  if (world.trainingTracksAreProposed) {
+    lines.push('training: slice 0027 is NOT BUILT - training_tracks comes from the lab\'s copy of §2.2, not a migration.');
+  }
   lines.push(`seed: ${String(flagNumber(options, 'seed', DEFAULT_SEED))}   game day: ${String(flagNumber(options, 'day', DEFAULT_GAME_DAY))}`);
   return lines.join('\n');
+}
+
+/** Φ(z), for the head-to-head figure - the one training number that depends on nothing but the
+ * factor and the noise SD, so it survives any retune of the genetics (slice 0027 §10.2). */
+function normalCdf(z: number): number {
+  // Abramowitz & Stegun 7.1.26 on erf, which is plenty for a printed percentage.
+  const sign = z < 0 ? -1 : 1;
+  const x = Math.abs(z) / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * x);
+  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return 0.5 * (1 + sign * y);
 }
 
 /** Every conformation trait of every horse, as one flat list of per-trait judge scores - the number
@@ -262,7 +302,11 @@ function cmdWorld(world: World, options: Options): null {
   const keys = Object.keys(world.values).sort().filter((k) => !regex || regex.test(k));
   const rows = keys.map((key) => {
     const value = JSON.stringify(world.values[key]);
-    const note = UNREAD_CONFIG_KEYS[key] ? 'NOT READ BY THE GAME' : '';
+    const note = UNREAD_CONFIG_KEYS[key]
+      ? 'NOT READ BY THE GAME'
+      : key === 'training_tracks' && world.trainingTracksAreProposed
+        ? 'LAB ONLY - not seeded yet'
+        : '';
     return [key, value.length > 60 ? `${value.slice(0, 57)}...` : value, note];
   });
   console.log(table([{ header: 'key', width: 42 }, { header: 'value', width: 62 }, { header: '', width: 20 }], rows));
@@ -287,6 +331,31 @@ function cmdWorld(world: World, options: Options): null {
       world.disciplines.map((d) => [d.code, d.name, d.minAgeGameDays, d.defaultNoiseSd, d.abilityWeightsJson])
     )
   );
+
+  console.log(subheading('Training tracks (slice 0027)'));
+  if (world.trainingTracksAreProposed) {
+    console.log('  NOT SEEDED BY ANY MIGRATION YET. These are slice 0027 §2.2\'s proposed defaults, carried in');
+    console.log('  docs/analysis/lab/training.mts and injected into config for the lab only. Migration 0197 is');
+    console.log('  what makes them real; on the day it lands this listing switches to the seeded row with no edit.');
+  }
+  const trainingRows: (string | number)[][] = [];
+  for (const track of ['groundwork', 'in_saddle'] as const) {
+    const cfg = trackConfig(world.values, track);
+    for (let level = 0; level < cfg.factors.length; level++) {
+      const code = track === 'groundwork' ? 'groundwork' : 'saddle:dressage'; // any saddle code resolves to the same track
+      trainingRows.push([track, level, trainingWordFor(code, level, world.values), num(trainingFactorFor(code, level, world.values), 3), num(marketFactorFor(code, level, world.values), 2), level === cfg.npc_level ? 'the NPC field sits here' : '']);
+    }
+  }
+  console.log(
+    table(
+      [{ header: 'track', width: 11 }, { header: 'level', width: 5, align: 'right' }, { header: 'word', width: 13 }, { header: 'show x', width: 7, align: 'right' }, { header: 'market x', width: 8, align: 'right' }, { header: '', width: 26 }],
+      trainingRows
+    )
+  );
+  console.log('  Only "show x" and npc_level change who wins a class, and those are the two the lab measures');
+  console.log('  (`training`, and the ladder block in `class`). market_factors, the programme cost/length/session');
+  console.log('  numbers and the workload weights are carried so --set reaches them, and are NOT measured here:');
+  console.log('  the lab simulates no money, no turns, no tick, no appraisal and no incidents.');
 
   console.log(subheading('Structural constants (code, not config - --set cannot reach these)'));
   console.log(`  allele ladder: ${String(RUNG_COUNT)} rungs, 4 points apart, values 2..98`);
@@ -706,35 +775,220 @@ function parseClassSpec(spec: string | undefined): { kind: ClassKind; breedCode?
   throw new Error(`unknown class kind "${kindRaw}" - use conformation, discipline or ability`);
 }
 
-function cmdClass(world: World, options: Options): Metrics {
-  const spec = parseClassSpec(options.positional[0]);
-  const repeat = flagNumber(options, 'repeat', 200);
-  const fieldSize = flagNumber(options, 'n', world.values.show_target_field_size);
-  const band = options.flags.band ?? world.values.founding_quality_band;
-  const seed = flagNumber(options, 'seed', DEFAULT_SEED);
-  const gameDay = flagNumber(options, 'day', DEFAULT_GAME_DAY);
-  const care = flagNumber(options, 'care', 1.0);
-  const values = new Map<string, number>();
+/**
+ * One rung of a track's ladder, measured: what it is worth in raw points, how often the trainee
+ * actually wins with it, and the pure head-to-head figure that depends on nothing but the factor
+ * and the noise SD.
+ */
+interface LadderRung {
+  level: number;
+  word: string;
+  factor: number;
+  rawPoints: number;
+  wins: number;
+  top3: number;
+  headToHead: number;
+}
+
+interface ClassMeasurement {
+  cls: LabClass;
+  field: LabHorse[];
+  byMerit: LabHorse[];
+  meanRaw: Map<number, number>;
+  wins: Map<number, number>;
+  top3: Map<number, number>;
+  bestWinShare: number;
+  bestWinShareNoiseless: number;
+  meritSpread: number;
+  runnerUpGap: number;
+  meanGap: number;
+  /** null for an ability_test - decision 1, and the reason there is no branch anywhere else. */
+  programmeCode: string | null;
+  fieldLevel: number;
+  traineeLevel: number;
+  trainee: LabHorse;
+  traineeRank: number;
+  traineeMeanRaw: number;
+  /** Empty for an ability_test. One entry per rung of the resolved track's ladder. */
+  ladder: LadderRung[];
+}
+
+interface MeasureOptions {
+  repeat: number;
+  fieldSize: number;
+  band: string;
+  seed: number;
+  gameDay: number;
+  care: number;
+  /** Merit rank (1 = the field's best) of the horse that gets --training. */
+  traineeRank: number | null;
+  traineeLevelRaw: string | undefined;
+  fieldLevelRaw: string | undefined;
+  useBarn: boolean;
+  barnHorses: LabHorse[];
+  /** Which breed fills a discipline or ability class, where the class itself admits all eight. */
+  fieldBreedCode: string;
+  /** Skip the per-rung ladder sweep - the cross-class summary does not always need it. */
+  ladder: boolean;
+}
+
+/**
+ * Builds a field, judges it `repeat` times, and measures the training ladder against it. Shared by
+ * `class` (which prints the detail) and `training` (which prints one row per class), so the two can
+ * never disagree about what a rung is worth.
+ */
+function measureClass(world: World, spec: ReturnType<typeof parseClassSpec>, opts: MeasureOptions): ClassMeasurement {
+  const { repeat, seed, gameDay, care } = opts;
 
   // The field: the barn, if asked for and usable, topped up to fieldSize with freshly minted horses -
   // which is what the game's own top-up does, minus the two-tier NPC draw (see lab/shows.mts).
   let field: LabHorse[] = [];
-  const classBreedCode = spec.kind === 'conformation' ? spec.breedCode!.toUpperCase() : (options.flags.breed ?? 'QH').toUpperCase();
+  const classBreedCode = spec.kind === 'conformation' ? spec.breedCode!.toUpperCase() : opts.fieldBreedCode.toUpperCase();
   const breed = requireBreed(world, classBreedCode);
-  if (flagBool(options, 'use-barn')) {
-    const state = loadState(options);
-    field = state.horses.filter((h) => spec.kind !== 'conformation' || h.breedCode === classBreedCode);
+  if (opts.useBarn) {
+    field = opts.barnHorses.filter((h) => spec.kind !== 'conformation' || h.breedCode === classBreedCode);
   }
-  const minted = Math.max(0, fieldSize - field.length);
+  const minted = Math.max(0, opts.fieldSize - field.length);
   if (minted > 0) {
-    field = [...field, ...mintBarn(world, breed, minted, band, deriveSeed(seed, 'field'), gameDay, 'field', 1000)];
+    field = [...field, ...mintBarn(world, breed, minted, opts.band, deriveSeed(seed, 'field'), gameDay, 'field', 1000)];
   }
 
   const makeClass = (classSeed: number) => buildClass(world, spec, classSeed);
-
   const cls = makeClass(deriveSeed(seed, 'class'));
-  field = field.filter((h) => eligibleForClass(world, cls, h, gameDay, spec.kind === 'discipline' ? world.disciplines.find((d) => d.code === spec.disciplineCode)!.minAgeGameDays : null));
+  field = field.filter((h) => eligibleForClass(world, cls, h, gameDay, spec.kind === 'discipline' ? requireDiscipline(world, spec.disciplineCode!).minAgeGameDays : null));
   if (field.length < 2) throw new Error('fewer than two eligible horses in the field');
+
+  // Slice 0027 §2.1: the class decides the programme code, and an ability_test decides "none".
+  const programmeCode = trainingProgrammeForClass(spec.kind, spec.disciplineCode);
+  const fieldLevel = programmeCode === null || opts.fieldLevelRaw === undefined ? 0 : parseTrainingLevel(opts.fieldLevelRaw, programmeCode, world.values);
+  const traineeLevel = programmeCode === null || opts.traineeLevelRaw === undefined ? 0 : parseTrainingLevel(opts.traineeLevelRaw, programmeCode, world.values);
+
+  const factorFor = (level: number): number => (programmeCode === null ? 1.0 : trainingFactorFor(programmeCode, level, world.values));
+
+  /** Judges the field `repeat` times, each show drawing its own judge, exactly as the game does. */
+  const run = (levels: Map<number, number>, wantNoiseless: boolean) => {
+    const wins = new Map<number, number>();
+    const top3 = new Map<number, number>();
+    const meanRaw = new Map<number, number>();
+    const winsNoiseless = new Map<number, number>();
+    const gaps: number[] = [];
+    const trainingFactors = new Map<number, number>();
+    for (const [id, level] of levels) trainingFactors.set(id, factorFor(level));
+
+    for (let r = 0; r < repeat; r++) {
+      const repeatCls = makeClass(deriveSeed(seed, `class_${String(r)}`));
+      const result = judgeClass({ world, cls: repeatCls, horses: field, gameDay, careModifier: care, trainingFactors });
+      for (const entry of result) {
+        meanRaw.set(entry.horse.id, (meanRaw.get(entry.horse.id) ?? 0) + entry.rawScore / repeat);
+        if (entry.placing === 1) wins.set(entry.horse.id, (wins.get(entry.horse.id) ?? 0) + 1);
+        if (entry.placing <= 3) top3.set(entry.horse.id, (top3.get(entry.horse.id) ?? 0) + 1);
+      }
+      gaps.push(result[0].finalScore - result[1].finalScore);
+
+      if (wantNoiseless) {
+        // The same shows judged with the judge's bad-day noise switched off entirely. Every show
+        // still draws its own judge, so whatever upset remains is the judges disagreeing with each
+        // other, which is a different thing from luck and is not tuned by the same number.
+        const quiet = judgeClass({ world, cls: { ...repeatCls, noiseSd: 0 }, horses: field, gameDay, careModifier: care, trainingFactors });
+        const winner = quiet.find((e) => e.placing === 1)!;
+        winsNoiseless.set(winner.horse.id, (winsNoiseless.get(winner.horse.id) ?? 0) + 1);
+      }
+    }
+    return { wins, top3, meanRaw, winsNoiseless, gaps };
+  };
+
+  // Merit order first, with the whole field on the same level, so "the best horse" means the best
+  // BRED horse and never the best-funded one. rawScore is computed before the multiplier line, so
+  // this ordering is identical whatever anybody's training level is - which is exactly why the
+  // trainee can be nominated by merit rank.
+  const levelEveryone = new Map<number, number>(field.map((h) => [h.id, fieldLevel]));
+  const baseline = run(levelEveryone, true);
+  const byMerit = [...field].sort((a, b) => (baseline.meanRaw.get(b.id) ?? 0) - (baseline.meanRaw.get(a.id) ?? 0));
+
+  // Default trainee: the middle of the field. "Can training buy an average horse the class" is the
+  // question §11.2 turns on - the best horse already wins and the worst one never will.
+  const traineeRank = Math.max(1, Math.min(field.length, opts.traineeRank ?? Math.ceil(field.length / 2)));
+  const trainee = byMerit[traineeRank - 1];
+  const traineeMeanRaw = baseline.meanRaw.get(trainee.id) ?? 0;
+
+  const withTrainee = (level: number) => {
+    const levels = new Map(levelEveryone);
+    levels.set(trainee.id, level);
+    return levels;
+  };
+
+  const configured = traineeLevel === fieldLevel ? baseline : run(withTrainee(traineeLevel), false);
+
+  const ladder: LadderRung[] = [];
+  if (opts.ladder && programmeCode !== null) {
+    for (let level = 0; level <= topLevel(world.values, trackOf(programmeCode)); level++) {
+      const pass = level === fieldLevel ? baseline : run(withTrainee(level), false);
+      const factor = factorFor(level);
+      ladder.push({
+        level,
+        word: trainingWordFor(programmeCode, level, world.values),
+        factor,
+        rawPoints: traineeMeanRaw * (factor - 1.0),
+        wins: (pass.wins.get(trainee.id) ?? 0) / repeat,
+        top3: (pass.top3.get(trainee.id) ?? 0) / repeat,
+        // Two identical horses, one trained: P(win) = Φ(Δ / (sd × √2)). Depends on nothing but the
+        // factor and the noise SD, so it survives any retune of the genetics (§10.2).
+        headToHead: cls.noiseSd > 0 ? normalCdf((traineeMeanRaw * (factor - factorFor(fieldLevel))) / (cls.noiseSd * Math.SQRT2)) : factor > factorFor(fieldLevel) ? 1 : 0.5,
+      });
+    }
+  }
+
+  return {
+    cls,
+    field,
+    byMerit,
+    meanRaw: baseline.meanRaw,
+    wins: configured.wins,
+    top3: configured.top3,
+    bestWinShare: (baseline.wins.get(byMerit[0].id) ?? 0) / repeat,
+    bestWinShareNoiseless: (baseline.winsNoiseless.get(byMerit[0].id) ?? 0) / repeat,
+    meritSpread: (baseline.meanRaw.get(byMerit[0].id) ?? 0) - (baseline.meanRaw.get(byMerit[byMerit.length - 1].id) ?? 0),
+    runnerUpGap: (baseline.meanRaw.get(byMerit[0].id) ?? 0) - (baseline.meanRaw.get(byMerit[1].id) ?? 0),
+    meanGap: stats(baseline.gaps).mean,
+    programmeCode,
+    fieldLevel,
+    traineeLevel,
+    trainee,
+    traineeRank,
+    traineeMeanRaw,
+    ladder,
+  };
+}
+
+/** The flags `class` and `training` share, read once so the two commands cannot drift. */
+function measureOptionsFrom(world: World, options: Options): MeasureOptions {
+  const useBarn = flagBool(options, 'use-barn');
+  return {
+    repeat: flagNumber(options, 'repeat', 200),
+    fieldSize: flagNumber(options, 'n', world.values.show_target_field_size),
+    band: options.flags.band ?? world.values.founding_quality_band,
+    seed: flagNumber(options, 'seed', DEFAULT_SEED),
+    gameDay: flagNumber(options, 'day', DEFAULT_GAME_DAY),
+    care: flagNumber(options, 'care', 1.0),
+    traineeRank: options.flags.trainee === undefined ? null : flagNumber(options, 'trainee', 1),
+    traineeLevelRaw: options.flags.training,
+    fieldLevelRaw: options.flags['field-training'],
+    useBarn,
+    barnHorses: useBarn ? loadState(options).horses : [],
+    fieldBreedCode: options.flags.breed ?? 'QH',
+    ladder: true,
+  };
+}
+
+function cmdClass(world: World, options: Options): Metrics {
+  const spec = parseClassSpec(options.positional[0]);
+  const opts = measureOptionsFrom(world, options);
+  const values = new Map<string, number>();
+
+  const m = measureClass(world, spec, opts);
+  const cls = m.cls;
+  const field = m.field;
+  const repeatLabel = String(opts.repeat);
 
   console.log(runHeader(world, options));
   console.log(heading(`${cls.label} - judge ${cls.judgeName}, noise sd ${String(cls.noiseSd)}, field of ${String(field.length)}`));
@@ -747,8 +1001,26 @@ function cmdClass(world: World, options: Options): Metrics {
     console.log('  noise sd is config\'s show_noise_sd. To try another value: --set show_noise_sd=8');
   }
 
+  // Training, and which programme code this class reads (slice 0027 §2.1).
+  if (m.programmeCode === null) {
+    console.log('  training: NONE, and this is decision 1 rather than a gap. An ability test measures what a');
+    console.log('  horse inherited and leaves a permanent word behind, so trainingProgrammeForClass returns null');
+    console.log('  and the scorer is handed 1.0. --training and --field-training are ignored here on purpose.');
+  } else {
+    const track = trackOf(m.programmeCode);
+    console.log(`  training: programme "${m.programmeCode}" (${track} track).`);
+    console.log(
+      `    #${String(m.trainee.id)}, merit rank ${String(m.traineeRank)} of ${String(field.length)}, at ${trainingWordFor(m.programmeCode, m.traineeLevel, world.values)} (x${num(trainingFactorFor(m.programmeCode, m.traineeLevel, world.values), 3)});` +
+        ` the rest of the field at ${trainingWordFor(m.programmeCode, m.fieldLevel, world.values)} (x${num(trainingFactorFor(m.programmeCode, m.fieldLevel, world.values), 3)}).`
+    );
+    console.log(`    Change with --training <level|word|npc|top>, --field-training <...>, --trainee <merit rank>.`);
+  }
+
   // One class, shown in full, so the arithmetic is visible.
-  const single = judgeClass({ world, cls, horses: field, gameDay, careModifier: care });
+  const trainingFactors = new Map<number, number>(
+    field.map((h) => [h.id, m.programmeCode === null ? 1.0 : trainingFactorFor(m.programmeCode, h.id === m.trainee.id ? m.traineeLevel : m.fieldLevel, world.values)])
+  );
+  const single = judgeClass({ world, cls, horses: field, gameDay: opts.gameDay, careModifier: opts.care, trainingFactors });
   console.log(
     table(
       [
@@ -759,40 +1031,34 @@ function cmdClass(world: World, options: Options): Metrics {
         { header: 'noise', width: 7, align: 'right' },
         { header: 'age x', width: 6, align: 'right' },
         { header: 'apt x', width: 6, align: 'right' },
+        { header: 'train x', width: 7, align: 'right' },
         { header: 'final', width: 7, align: 'right' },
       ],
-      single.map((e) => [e.placing, e.ribbon ?? '', `#${String(e.horse.id)} ${e.horse.sex === 'gelding' ? '(g)' : ''}`, num(e.rawScore, 2), num(e.noise, 2), num(e.ageModifier, 2), num(e.aptitude, 2), num(e.finalScore, 2)])
+      single.map((e) => [
+        e.placing,
+        e.ribbon ?? '',
+        `#${String(e.horse.id)}${e.horse.id === m.trainee.id ? ' *' : ''}${e.horse.sex === 'gelding' ? ' (g)' : ''}`,
+        num(e.rawScore, 2),
+        num(e.noise, 2),
+        num(e.ageModifier, 2),
+        num(e.aptitude, 2),
+        num(e.trainingFactor, 3),
+        num(e.finalScore, 2),
+      ])
     )
   );
+  if (m.programmeCode !== null) console.log('  * the trainee.');
 
   // Then the same field over many judgings, which is the question that actually matters: does the
   // better horse win, or does the noise decide it?
-  const meanRaw = new Map<number, number>();
-  const wins = new Map<number, number>();
-  const top3 = new Map<number, number>();
-  const gaps: number[] = [];
-  // The same 200 shows judged twice: once as the game would, and once with the judge's bad-day noise
-  // switched off entirely. Every show still draws its own judge in both passes, because that is what
-  // the game does - so the difference between the two is exactly what NOISE costs, and whatever
-  // upset remains in the second pass is the judges disagreeing with each other.
-  const winsNoiseless = new Map<number, number>();
-  for (let r = 0; r < repeat; r++) {
-    const repeatCls = makeClass(deriveSeed(seed, `class_${String(r)}`));
-    const result = judgeClass({ world, cls: repeatCls, horses: field, gameDay, careModifier: care });
-    for (const entry of result) {
-      meanRaw.set(entry.horse.id, (meanRaw.get(entry.horse.id) ?? 0) + entry.rawScore / repeat);
-      if (entry.placing === 1) wins.set(entry.horse.id, (wins.get(entry.horse.id) ?? 0) + 1);
-      if (entry.placing <= 3) top3.set(entry.horse.id, (top3.get(entry.horse.id) ?? 0) + 1);
-    }
-    gaps.push(result[0].finalScore - result[1].finalScore);
-
-    const quiet = judgeClass({ world, cls: { ...repeatCls, noiseSd: 0 }, horses: field, gameDay, careModifier: care });
-    const winner = quiet.find((e) => e.placing === 1)!;
-    winsNoiseless.set(winner.horse.id, (winsNoiseless.get(winner.horse.id) ?? 0) + 1);
-  }
-
-  const byMerit = [...field].sort((a, b) => (meanRaw.get(b.id) ?? 0) - (meanRaw.get(a.id) ?? 0));
-  console.log(subheading(`Over ${String(repeat)} judgings of the same field`));
+  const traineeTrained = m.programmeCode !== null && m.traineeLevel !== m.fieldLevel;
+  console.log(
+    subheading(
+      traineeTrained
+        ? `Over ${repeatLabel} judgings - trainee #${String(m.trainee.id)} at ${trainingWordFor(m.programmeCode!, m.traineeLevel, world.values)}, rest of the field at ${trainingWordFor(m.programmeCode!, m.fieldLevel, world.values)}`
+        : `Over ${repeatLabel} judgings of the same field`
+    )
+  );
   console.log(
     table(
       [
@@ -803,38 +1069,361 @@ function cmdClass(world: World, options: Options): Metrics {
         { header: 'top 3', width: 7, align: 'right' },
         { header: '', width: 22 },
       ],
-      byMerit.map((horse, i) => [
+      m.byMerit.map((horse, i) => [
         i + 1,
-        `#${String(horse.id)}`,
-        num(meanRaw.get(horse.id) ?? 0, 2),
-        pct((wins.get(horse.id) ?? 0) / repeat, 1),
-        pct((top3.get(horse.id) ?? 0) / repeat, 1),
-        bar((wins.get(horse.id) ?? 0) / repeat),
+        `#${String(horse.id)}${horse.id === m.trainee.id ? ' *' : ''}`,
+        num(m.meanRaw.get(horse.id) ?? 0, 2),
+        pct((m.wins.get(horse.id) ?? 0) / opts.repeat, 1),
+        pct((m.top3.get(horse.id) ?? 0) / opts.repeat, 1),
+        bar((m.wins.get(horse.id) ?? 0) / opts.repeat),
       ])
     )
   );
+  console.log('  "mean raw" is judge-averaged and computed BEFORE the multiplier line, so merit order is the');
+  console.log('  breeding order - training moves the wins column, never this one.');
 
-  const bestWinShare = (wins.get(byMerit[0].id) ?? 0) / repeat;
-  const bestWinShareNoiseless = (winsNoiseless.get(byMerit[0].id) ?? 0) / repeat;
-  const meritSpread = (meanRaw.get(byMerit[0].id) ?? 0) - (meanRaw.get(byMerit[byMerit.length - 1].id) ?? 0);
-  const runnerUpGap = (meanRaw.get(byMerit[0].id) ?? 0) - (meanRaw.get(byMerit[1].id) ?? 0);
-
-  console.log(`\n  The best horse in this field wins ${pct(bestWinShare, 1)} of the time.`);
-  console.log(`  With the judge's bad-day noise switched off, it wins ${pct(bestWinShareNoiseless, 1)} - the rest of that`);
+  if (traineeTrained) {
+    console.log(`\n  The two lines below describe the LEVEL field (everyone at ${trainingWordFor(m.programmeCode!, m.fieldLevel, world.values)}), which is the`);
+    console.log('  baseline the merit order and the ladder below are both measured against - so they will not match');
+    console.log('  the wins column above, where one horse has been trained.');
+  }
+  console.log(`\n  The best horse in this field wins ${pct(m.bestWinShare, 1)} of the time.`);
+  console.log(`  With the judge's bad-day noise switched off, it wins ${pct(m.bestWinShareNoiseless, 1)} - the rest of that`);
   console.log('  gap is judges genuinely disagreeing with each other about what matters, which is a');
   console.log('  different thing from luck and is not tuned by the same number.');
-  console.log(`\n  Merit spread across the field: ${num(meritSpread, 2)} points, and only ${num(runnerUpGap, 2)} between first and second.`);
+  console.log(`\n  Merit spread across the field: ${num(m.meritSpread, 2)} points, and only ${num(m.runnerUpGap, 2)} between first and second.`);
   console.log(`  Noise sd: ${String(cls.noiseSd)}. When noise is large next to the gap between the top two horses,`);
   console.log('  breeding a better horse stops paying and the class becomes a raffle.');
 
-  metric(values, 'best horse win share %', bestWinShare);
-  metric(values, 'best horse win share, no noise %', bestWinShareNoiseless);
-  metric(values, 'merit spread (points)', meritSpread);
-  metric(values, 'merit gap 1st to 2nd', runnerUpGap);
+  metric(values, 'best horse win share %', m.bestWinShare);
+  metric(values, 'best horse win share, no noise %', m.bestWinShareNoiseless);
+  metric(values, 'merit spread (points)', m.meritSpread);
+  metric(values, 'merit gap 1st to 2nd', m.runnerUpGap);
   metric(values, 'noise sd', cls.noiseSd);
-  metric(values, 'noise / merit gap 1st-2nd', cls.noiseSd / Math.max(0.01, runnerUpGap));
-  metric(values, 'mean 1st-2nd gap', stats(gaps).mean);
-  return { title: `class ${options.positional[0]} field=${String(field.length)} repeat=${String(repeat)}`, values };
+  metric(values, 'noise / merit gap 1st-2nd', cls.noiseSd / Math.max(0.01, m.runnerUpGap));
+  metric(values, 'mean 1st-2nd gap', m.meanGap);
+
+  printLadder(world, m, opts.repeat, values);
+  return { title: `class ${options.positional[0]} field=${String(field.length)} repeat=${repeatLabel}`, values };
+}
+
+/**
+ * The ladder, priced against THIS field. This is the table slice 0027 §11.2 turns on: +6% is
+ * comfortably safe against genetics and possibly not safe against a same-rank field, and the two
+ * readings are only distinguishable with the field's own merit spread in front of you.
+ */
+function printLadder(world: World, m: ClassMeasurement, repeat: number, values: Map<string, number>): void {
+  if (m.programmeCode === null || m.ladder.length === 0) return;
+  const track = trackOf(m.programmeCode);
+  const cfg = trackConfig(world.values, track);
+
+  console.log(subheading(`The ${track} ladder, priced against this field`));
+  console.log(`  Trainee: #${String(m.trainee.id)}, merit rank ${String(m.traineeRank)} of ${String(m.field.length)}, mean raw ${num(m.traineeMeanRaw, 2)}.`);
+  console.log(`  Every row is that one horse at that level with the rest of the field at ${trainingWordFor(m.programmeCode, m.fieldLevel, world.values)}.\n`);
+  console.log(
+    table(
+      [
+        { header: 'level', width: 5, align: 'right' },
+        { header: 'word', width: 13 },
+        { header: 'factor', width: 7, align: 'right' },
+        { header: 'raw pts', width: 8, align: 'right' },
+        { header: 'of spread', width: 9, align: 'right' },
+        { header: 'x 1st-2nd', width: 9, align: 'right' },
+        { header: 'wins', width: 7, align: 'right' },
+        { header: 'top 3', width: 7, align: 'right' },
+        { header: 'head to head', width: 12, align: 'right' },
+      ],
+      m.ladder.map((rung) => [
+        rung.level,
+        rung.word,
+        num(rung.factor, 3),
+        `+${num(rung.rawPoints, 2)}`,
+        pct(rung.rawPoints / Math.max(0.01, m.meritSpread), 0),
+        num(rung.rawPoints / Math.max(0.01, m.runnerUpGap), 2),
+        pct(rung.wins, 1),
+        pct(rung.top3, 1),
+        pct(rung.headToHead, 1),
+      ])
+    )
+  );
+  console.log('  "raw pts"      what the factor is worth on this horse\'s own score.');
+  console.log('  "of spread"    that, as a share of the whole field\'s merit spread. Near or above 100% means one');
+  console.log('                 purchase buys more than every genetic difference in the class put together.');
+  console.log('  "x 1st-2nd"    that, against the gap between the field\'s best two horses.');
+  console.log('  "head to head" two IDENTICAL horses, one trained to this level: Phi(delta / (sd x root 2)). It depends');
+  console.log('                 on nothing but the factor and the noise sd, so it outlives any retune of the genetics.');
+
+  const top = m.ladder[m.ladder.length - 1];
+  const untrained = m.ladder[0];
+  console.log(`\n  Top of the ladder is +${pct(top.factor - 1, 1)}. Against care's +-${pct(Math.max(world.values.care_modifier_max - 1, 1 - world.values.care_modifier_min), 1)} and age's decline, and against`);
+  console.log('  genetics: one conformation trait moved Weak -> Outstanding is worth far more than this whole ladder.');
+  console.log(`  This horse goes from ${pct(untrained.wins, 1)} of classes to ${pct(top.wins, 1)} by buying every rung.`);
+  console.log(`  Config: --set training_tracks.${track}.factors='${JSON.stringify(cfg.factors)}' to try another ladder.`);
+
+  metric(values, `${track} top factor`, top.factor);
+  metric(values, `${track} top raw points`, top.rawPoints);
+  metric(values, `${track} top / merit spread`, top.rawPoints / Math.max(0.01, m.meritSpread));
+  metric(values, 'trainee win share, untrained %', untrained.wins);
+  metric(values, 'trainee win share, configured %', (m.wins.get(m.trainee.id) ?? 0) / repeat);
+  metric(values, 'trainee win share, top level %', top.wins);
+  metric(values, 'trainee head to head, top level %', top.headToHead);
+}
+
+// ===========================================================================================
+// training - the two ladders, side by side, against the fields they actually compete in
+// ===========================================================================================
+
+/**
+ * Slice 0027 decision 5 says Groundwork and In-Saddle are tuned independently, and §10.2 says the
+ * measured reason is that the two fields behave differently: the same +6% was 85% of a conformation
+ * field's whole merit spread and 46% of a barrels field's. This command is that comparison,
+ * regenerated rather than hand-copied, so it can be re-run after every retune.
+ *
+ * It is also §10.3's three owed numbers in one place - the trained horse's win share, the untrained
+ * player horse against a field at npc_level, and both again per discipline.
+ */
+function cmdTraining(world: World, options: Options): Metrics {
+  const opts = measureOptionsFrom(world, options);
+  const values = new Map<string, number>();
+  const confBreed = (options.flags.breed ?? 'QH').toUpperCase();
+
+  // One conformation class (the Groundwork track) and every enabled discipline (the In-Saddle one).
+  const specs: ReturnType<typeof parseClassSpec>[] = [parseClassSpec(`conformation:${confBreed}`)];
+  const only = options.flags.discipline;
+  // A gaited class admits only gaited horses, and a field of Quarter Horses contains none - the row
+  // would be arithmetic over horses that could never enter. Named explicitly with --discipline it is
+  // still measured, on the assumption the caller has picked a gaited breed to fill it with.
+  for (const d of world.disciplines.filter((x) => x.enabled && (only === undefined ? !x.requiresGait : x.code === only))) {
+    specs.push(parseClassSpec(`discipline:${d.code}`));
+  }
+
+  console.log(runHeader(world, options));
+  console.log(heading(`Training ladders against real fields - ${String(opts.fieldSize)} same-band horses, ${String(opts.repeat)} judgings each`));
+  if (world.trainingTracksAreProposed) {
+    console.log('  These factors are slice 0027 §2.2\'s PROPOSAL, carried in docs/analysis/lab/training.mts until');
+    console.log('  migration 0197 seeds a real training_tracks blob. Everything else here is the shipped engine.');
+  }
+  console.log('  The trainee is the field\'s median horse by merit; the rest of the field is Untrained unless');
+  console.log('  --field-training says otherwise. Override with --trainee <rank>, --field-training npc.');
+  console.log(`  Every discipline field here is one breed (${confBreed}) - a real discipline class admits all eight, so`);
+  console.log('  read the spreads as within-breed. --breed <code> moves both the conformation class and the fields.\n');
+
+  const rows: (string | number)[][] = [];
+  const ladderRows: (string | number)[][] = [];
+  for (const spec of specs) {
+    const m = measureClass(world, spec, opts);
+    if (m.programmeCode === null) continue;
+    const track = trackOf(m.programmeCode);
+    const top = m.ladder[m.ladder.length - 1];
+    const untrained = m.ladder[0];
+
+    rows.push([
+      m.cls.label,
+      track,
+      num(m.cls.noiseSd, 1),
+      num(m.traineeMeanRaw, 1),
+      num(m.meritSpread, 2),
+      num(m.runnerUpGap, 2),
+      `+${num(top.rawPoints, 2)}`,
+      pct(top.rawPoints / Math.max(0.01, m.meritSpread), 0),
+      pct(untrained.wins, 1),
+      pct(top.wins, 1),
+      pct(top.headToHead, 1),
+    ]);
+
+    for (const rung of m.ladder) {
+      ladderRows.push([m.cls.label, rung.level, rung.word, num(rung.factor, 3), `+${num(rung.rawPoints, 2)}`, pct(rung.wins, 1), pct(rung.top3, 1), pct(rung.headToHead, 1)]);
+    }
+
+    metric(values, `${m.cls.label}: top-level win share %`, top.wins);
+    metric(values, `${m.cls.label}: untrained win share %`, untrained.wins);
+    metric(values, `${m.cls.label}: top / merit spread`, top.rawPoints / Math.max(0.01, m.meritSpread));
+    metric(values, `${m.cls.label}: head to head %`, top.headToHead);
+  }
+
+  console.log(
+    table(
+      [
+        { header: 'class', width: 26 },
+        { header: 'track', width: 11 },
+        { header: 'noise', width: 6, align: 'right' },
+        { header: 'raw', width: 6, align: 'right' },
+        { header: 'spread', width: 7, align: 'right' },
+        { header: '1st-2nd', width: 8, align: 'right' },
+        { header: 'top pts', width: 8, align: 'right' },
+        { header: 'of spread', width: 9, align: 'right' },
+        { header: 'untrained', width: 9, align: 'right' },
+        { header: 'at top', width: 7, align: 'right' },
+        { header: 'h2h', width: 6, align: 'right' },
+      ],
+      rows
+    )
+  );
+  console.log('  "untrained" and "at top" are the SAME horse - the field\'s median - winning that share of classes');
+  console.log('  with no training and with the whole ladder bought. The distance between them is what training buys.');
+  console.log('  "of spread" near 100% means one purchase outweighs every genetic difference in the class.');
+
+  console.log(subheading('Every rung, every class'));
+  console.log(
+    table(
+      [
+        { header: 'class', width: 26 },
+        { header: 'level', width: 5, align: 'right' },
+        { header: 'word', width: 13 },
+        { header: 'factor', width: 7, align: 'right' },
+        { header: 'raw pts', width: 8, align: 'right' },
+        { header: 'wins', width: 7, align: 'right' },
+        { header: 'top 3', width: 7, align: 'right' },
+        { header: 'h2h', width: 7, align: 'right' },
+      ],
+      ladderRows
+    )
+  );
+
+  console.log(subheading('What to do with this'));
+  console.log('  Tune one track without touching the other - that is decision 5, and it is why there are two blobs:');
+  console.log('    compare training --set training_tracks.groundwork.factors=\'[1,1.015,1.025,1.032,1.04]\'');
+  console.log('  Ask §4\'s owed question - is day one still competitive once the computer field is trained:');
+  console.log('    training --field-training npc --training 0');
+  console.log('  Ask §11.2 directly - is the top rung bigger than the field it competes in:');
+  console.log('    read the "of spread" column above, and the "x 1st-2nd" column in `class`.');
+  console.log('\n  NOT measured here, and not measurable here: programme cost, length, sessions (no money, turns or');
+  console.log('  tick in this lab), market_factors (no appraise()), and the workload weights (no incidents).');
+  console.log('  Those four groups are real tunables and this tool is silent on them - see lab/training.mts.');
+
+  return { title: `training field=${String(opts.fieldSize)} repeat=${String(opts.repeat)}`, values };
+}
+
+// ===========================================================================================
+// noise - re-deriving every discipline's default_noise_sd against the engine as built
+// ===========================================================================================
+
+/**
+ * Slice 0027 §11.3, which is not slice 0027's defect but blocks half its tuning. Slice 0012 §6.5
+ * worked out each discipline's population SPREAD, concluded "seed default_noise_sd = 3.0 for all
+ * six", and migration 0108 then seeded five of them with the SPREAD column instead - so five
+ * disciplines carry roughly double the intended luck and barrels is the only one seeded right.
+ *
+ * It cannot simply be set back to 3.0, because 3.0 was derived from ability landing at N(50, 11) -
+ * the pre-0029 model. Slice 0029 replaced that entirely. So this command re-derives all six the way
+ * §6.5 derived them, but from the engine as it is now: measure the population spread, and keep noise
+ * in the same proportion to signal that a conformation class actually has today.
+ */
+function cmdNoise(world: World, options: Options): Metrics {
+  const n = flagNumber(options, 'n', 400);
+  const band = options.flags.band ?? world.values.founding_quality_band;
+  const seed = flagNumber(options, 'seed', DEFAULT_SEED);
+  const gameDay = flagNumber(options, 'day', DEFAULT_GAME_DAY);
+  const values = new Map<string, number>();
+
+  console.log(runHeader(world, options));
+  console.log(heading(`Population score spread - ${String(n)} horses per breed, band "${band}"`));
+  console.log('  Raw scores only: before noise, before the multiplier line. This is the SIGNAL a class has to');
+  console.log('  separate horses with, and it is what a noise SD has to be sized against.\n');
+
+  // The reference: what proportion of signal conformation's own show_noise_sd represents. Every
+  // discipline is then held to the same ratio, which is §6.5's rule stated as a rule rather than as
+  // a number that has since gone stale.
+  const confSpreads: number[] = [];
+  const confRows: (string | number)[][] = [];
+  for (const breed of breedsInPlay(world).filter((b) => b.ideal)) {
+    const horses = mintBarn(world, breed, n, band, deriveSeed(seed, `noise_${breed.code}`), gameDay);
+    const cls = buildClass(world, { kind: 'conformation', breedCode: breed.code }, deriveSeed(seed, 'noise_class'));
+    const scores = judgeClass({ world, cls: { ...cls, noiseSd: 0 }, horses, gameDay }).map((e) => e.rawScore);
+    const s = stats(scores);
+    confSpreads.push(s.sd);
+    confRows.push([breed.code, num(s.mean, 1), num(s.sd, 2), num(s.p10, 1), num(s.p90, 1), num(world.values.show_noise_sd / Math.max(0.01, s.sd), 2)]);
+  }
+  console.log(subheading('Conformation classes - the reference, because show_noise_sd (5) was tuned for these'));
+  console.log(
+    table(
+      [
+        { header: 'breed', width: 6 },
+        { header: 'mean', width: 7, align: 'right' },
+        { header: 'spread', width: 7, align: 'right' },
+        { header: 'p10', width: 7, align: 'right' },
+        { header: 'p90', width: 7, align: 'right' },
+        { header: 'noise/spread', width: 12, align: 'right' },
+      ],
+      confRows
+    )
+  );
+
+  const referenceSpread = stats(confSpreads).mean;
+  const referenceRatio = world.values.show_noise_sd / Math.max(0.01, referenceSpread);
+  console.log(`\n  Mean conformation spread ${num(referenceSpread, 2)} against show_noise_sd ${String(world.values.show_noise_sd)}: a ratio of ${num(referenceRatio, 2)}.`);
+  console.log('  Slice 0012 §6.5 estimated that ratio at 0.5 (noise 5, spread 10) off the founder distribution;');
+  console.log('  the number above is what it actually is, post-0028/0029, measured rather than estimated.');
+
+  console.log(subheading('Discipline classes - what each one carries, and what the same ratio implies'));
+  const discRows: (string | number)[][] = [];
+  // A gaited class is left out: it admits only gaited horses, so a spread measured over an ordinary
+  // population would not describe the field it actually gets.
+  for (const discipline of world.disciplines.filter((d) => d.enabled && !d.requiresGait)) {
+    const perBreed: number[] = [];
+    for (const breed of breedsInPlay(world)) {
+      const horses = mintBarn(world, breed, n, band, deriveSeed(seed, `noise_${breed.code}`), gameDay);
+      const cls = buildClass(world, { kind: 'discipline', disciplineCode: discipline.code }, deriveSeed(seed, 'noise_class'));
+      const scores = judgeClass({ world, cls: { ...cls, noiseSd: 0 }, horses, gameDay }).map((e) => e.rawScore);
+      perBreed.push(stats(scores).sd);
+    }
+    // A discipline class admits all eight breeds at once, so its real spread is the across-breed one,
+    // not any single breed's. Both are printed: the within-breed figure is what a one-breed barn sees.
+    const withinBreed = perBreed.length > 0 ? stats(perBreed).mean : NaN;
+    const implied = withinBreed * referenceRatio;
+    discRows.push([
+      discipline.code,
+      num(discipline.defaultNoiseSd, 2),
+      num(withinBreed, 2),
+      num(discipline.defaultNoiseSd / Math.max(0.01, withinBreed), 2),
+      num(implied, 2),
+      // Proportional, not absolute: these are values around 3-9, so a fixed 0.5 tolerance would
+      // flag everything. The comparison that matters is the ratio-of-ratios - is this class
+      // luckier, relative to its own signal, than a conformation class is relative to its.
+      num(discipline.defaultNoiseSd / Math.max(0.01, implied), 2),
+      discipline.defaultNoiseSd > implied * 1.25 ? 'luckier than conformation' : discipline.defaultNoiseSd < implied * 0.75 ? 'less lucky than conformation' : 'in proportion',
+    ]);
+    metric(values, `${discipline.code} spread`, withinBreed);
+    metric(values, `${discipline.code} implied noise sd`, implied);
+  }
+  console.log(
+    table(
+      [
+        { header: 'discipline', width: 12 },
+        { header: 'seeded', width: 7, align: 'right' },
+        { header: 'spread', width: 7, align: 'right' },
+        { header: 'noise/spread', width: 12, align: 'right' },
+        { header: 'implied', width: 8, align: 'right' },
+        { header: 'seeded/implied', width: 14, align: 'right' },
+        { header: '', width: 30 },
+      ],
+      discRows
+    )
+  );
+  console.log('  "seeded"  what disciplines.default_noise_sd holds today (migrations 0063 and 0108).');
+  console.log('  "implied" that discipline\'s own measured spread x the conformation ratio above - i.e. §6.5\'s');
+  console.log('            own rule, re-derived against the engine as built rather than against N(50, 11).');
+
+  console.log(subheading('Read this before writing the migration slice 0027 §11.3 asks for'));
+  console.log('  §11.3 says migration 0108 copied §6.5\'s population-SPREAD column into the noise column, leaving');
+  console.log('  five disciplines at roughly double the intended luck and barrels the only one seeded right.');
+  console.log('  THE MEASUREMENT ABOVE DOES NOT SUPPORT THAT, and it is stable across all three quality bands.');
+  console.log('  §6.5\'s arithmetic assumed ability landing at N(50, 11) and a conformation spread near 10. Slice');
+  console.log('  0028 dealt bands and slice 0029\'s window clamp both collapsed those: a single-band population');
+  console.log(`  now spreads about ${num(referenceSpread, 1)} in conformation, so show_noise_sd 5 is already about ${num(referenceRatio, 1)}x the signal.`);
+  console.log('  Held to that same proportion, the five 0108 values come out close to right and BARRELS at 3.0 is');
+  console.log('  the outlier in the other direction - the least luck-driven class in the game.');
+  console.log('\n  Which does not settle it, because the reference population is the real judgement call:');
+  console.log('    - measured across a BAND (this table), a rank-bracketed class is what a child actually enters;');
+  console.log('    - measured across the whole population, spreads are wider and every implied value rises.');
+  console.log('  Run this at --band low/mid/high before deciding, and decide the reference population first.');
+  console.log('  Either way §11.3\'s instruction stands - re-derive all six BEFORE tuning In-Saddle - and its');
+  console.log('  stated premise about which five are wrong is what this command exists to check.');
+  console.log('\n  Try one: compare class discipline:barrels --set disciplines.barrels.default_noise_sd=6');
+
+  metric(values, 'conformation spread', referenceSpread);
+  metric(values, 'conformation noise/spread ratio', referenceRatio);
+  return { title: `noise n=${String(n)} band=${band}`, values };
 }
 
 // ===========================================================================================
@@ -1003,7 +1592,7 @@ function cmdCompare(options: Options): null {
   });
   console.log(
     table(
-      [{ header: 'measure', width: 34 }, { header: 'as built', width: 10, align: 'right' }, { header: 'with change', width: 12, align: 'right' }, { header: 'delta', width: 10, align: 'right' }],
+      [{ header: 'measure', width: 46 }, { header: 'as built', width: 10, align: 'right' }, { header: 'with change', width: 12, align: 'right' }, { header: 'delta', width: 10, align: 'right' }],
       rows
     )
   );
@@ -1045,6 +1634,10 @@ function dispatch(world: World, options: Options): Metrics | null {
       return cmdColours(world, options);
     case 'class':
       return cmdClass(world, options);
+    case 'training':
+      return cmdTraining(world, options);
+    case 'noise':
+      return cmdNoise(world, options);
     case 'programme':
     case 'program':
       return cmdProgramme(world, options);

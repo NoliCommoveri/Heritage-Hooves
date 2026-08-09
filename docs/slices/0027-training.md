@@ -12,9 +12,10 @@ Next free migration is **`0193`** — `0176`–`0192` belong to slices 0028 and 
 at build time, not when a document is written (overview §13), and every migration needs registering in
 `src/db/migrations.ts` (CLAUDE.md §8).
 
-**One thing outside this slice blocks tuning half of it.** Five of the six disciplines carry roughly
-double the show noise slice 0012 §6.5 specified, through a migration that copied the wrong column. The
-In-Saddle ladder cannot be tuned against numbers that wrong. See §11.3.
+**One thing outside this slice blocks tuning half of it.** The six disciplines' show noise was seeded
+from an arithmetic that slices 0028 and 0029 have since invalidated, and the In-Saddle ladder cannot be
+tuned until it is re-derived. **Re-derived 2026-08-09 with `horse-lab.mjs noise`, and the answer is not
+the one §11.3 predicted** — see the quoted block there before writing any migration.
 
 **Training adds no genotype and reads none**, so it never needed the world reset slices 0028 and 0029
 were waiting on. That reset ran on 2026-08-09; no player holds a horse and founding grants have not
@@ -751,8 +752,10 @@ On a raw score near 70 the Groundwork ladder is worth:
 (One rung is 4 points of trait value; at `show_ideal_falloff` 2.0 that is 8 points on that trait's
 score, ≈1.6 raw points once averaged across five weighted traits.)
 
-**Barrels is used as the In-Saddle sample because it is the only discipline whose noise is seeded
-correctly** — see §11.3. Do not re-measure the other five until that is fixed.
+**Barrels was used as the In-Saddle sample on the reading that it was the only discipline whose noise
+is seeded correctly.** §11.3's re-derivation on 2026-08-09 says the reverse — barrels is the outlier
+and the other five are roughly in proportion — so barrels is now the *least* representative sample,
+not the most. All six are measured in §10.3's table; read that one instead of this row for In-Saddle.
 
 **Four findings:**
 
@@ -792,22 +795,47 @@ CLAUDE.md §11 calls *"unreliable for describing"* a system that exists. Repairi
 hand-copying the 25-rung ladder, the dealt bands and the ability windows into a third place, when
 `horse-lab.mjs` reads all three from `src/` and `migrations/` already.
 
-**One addition horse-lab owes this slice.** Its `class` command takes `--care <n>`, which occupies the
-exact slot in the multiplier line training will — a free proxy with no code written. But
-`lab/shows.mts` applies it to **every horse in the field**, which is right for care (a whole barn gets
-fed) and wrong for training (one horse goes to school). **Add a per-horse modifier to `class`** — the
-natural shape is `--training <level>` on the player's horse plus `--field-training <level>` on the
-rest, reading `training_tracks` once it exists. Small work on a tool built for exactly this, and it is
-the only honest way to settle §11.2.
+**~~One addition horse-lab owes this slice.~~ Built 2026-08-09, before any of the rest of this slice.**
+`class` now takes `--training <level|word|npc|top>` on one nominated horse and `--field-training <...>`
+on the rest, and prints every rung of the resolved track's ladder against that field. A new `training`
+command runs the same measurement across a conformation class and every discipline at once, and a new
+`noise` command answers §11.3. `docs/analysis/lab/training.mts` carries §2.2's proposed blob and §2.1's
+mapping **only until migration 0197 seeds a real `training_tracks` key** — it injects into config
+before the `--set` layer, so `--set training_tracks.groundwork.factors=[...]` already works and the
+copy expires by itself. Every run header states that the numbers are a proposal, not shipped
+behaviour. See `docs/analysis/horse-lab.md` and that file's own header; §10.2's tables below were
+re-measured through it and hold.
 
-**Three numbers to have before committing the config defaults:**
+**Three numbers to have before committing the config defaults** — all three measured 2026-08-09 with
+the lab addition above, field of 8, 200 judgings, `low` band, trainee = the field's median horse:
 
-1. A fully trained horse's win share in an otherwise untrained field of eight of its own band, against
-   the 12.5% a fair field gives and the 25.3% the best untrained horse currently takes.
-2. An untrained player horse's win share in a field at `npc_level` 2 — slice 0028 §3.2's Novice row
-   re-run with §4 applied.
-3. The same two for a discipline class, **after §11.3 is resolved** — tuning In-Saddle against today's
-   discipline noise would bake in a seeding error.
+1. **A fully trained horse in an otherwise untrained field of its own band.** Conformation: 9.5% →
+   **25.5%**, against the 12.5% a fair field gives and the 25.3% the best untrained horse takes. So
+   the whole Groundwork ladder moves a median horse to roughly where the field's *best* horse already
+   sits. Barrels: 11.0% → **48.5%**, which is further still.
+2. **An untrained player horse against a field at `npc_level` 2.** 9.5% → **3.0%** — a two-thirds cut
+   in win share, purely from §4's seeding. Slice 0028 §3.2's "competitive on day one" was measured
+   with no training on either side; at `npc_level` 2 it is no longer true, which is exactly the risk
+   §4 flagged. **The fix is that number, not the ladder** — try `npc_level` 1, or 0 until the children
+   have found the Training card.
+3. **The same for a discipline class** — done above for barrels, and see §11.3, whose stated premise
+   the lab does not support.
+
+| class | untrained | at top of ladder | top rung as share of field spread | head to head |
+|---|---|---|---|---|
+| Quarter Horse conformation | 9.5% | 25.5% | 84% | 72.2% |
+| Barrel Racing | 11.0% | 48.5% | 48% | 81.1% |
+| Flat Racing | 13.5% | 24.0% | 35% | 62.3% |
+| Show Jumping | 11.0% | 21.5% | 34% | 61.9% |
+| Endurance | 16.0% | 22.5% | 22% | 58.7% |
+| Dressage | 10.0% | 18.0% | 27% | 62.4% |
+
+**A fourth number this turned up, which §8 should weigh.** A flat percentage is worth very different
+absolute points per discipline, because the disciplines do not score on the same scale: a QH field's
+mean raw score is 62 in barrels, 50 in racing, 46 in dressage and 38 in jumping and endurance. The
+same `factors` array therefore buys +3.7 points in barrels and +2.3 in endurance. §8 declines
+per-discipline ladders and that is still defensible — but "In-Saddle is one entry covering all six"
+costs more than it looks like it does, and the barrels row above is the reason.
 
 ---
 
@@ -835,6 +863,20 @@ constraint.
 what the lab needs first. If the field reading wins, cut Groundwork's top rather than compressing the
 whole table: Halterbroke sits inside the 1st-to-2nd gap and Mannered barely clears it, so the lower
 rungs are not the problem. Finished, at 2.2× that gap, is.
+
+**Measured 2026-08-09** (`horse-lab.mjs class conformation:QH --training top`, and the table in
+§10.3). The field reading holds up: the whole Groundwork ladder takes the field's **median** horse
+from 9.5% to 25.5% of wins — which is where the field's *best untrained* horse already sits. One
+purchase, made by any child with 1000 to spend, buys as much as being the best-bred horse in the
+class. The rungs behave as this section guessed: Halterbroke +1.4 raw points (0.7× the 1st-to-2nd
+gap), Mannered +2.4 (1.2×), Polished +3.5 (1.7×), Finished +4.2 (2.1×, and 84% of the field's entire
+merit spread).
+
+**This is still an operator decision, not a measurement's decision** — 25.5% for a median horse may be
+exactly the reward the household wants for turning up. But if it is not, the evidence says cut from
+the top: `--set training_tracks.groundwork.factors='[1,1.015,1.025,1.032,1.04]'` puts the median horse
+at 15.3% instead of 25.5% and leaves the first two rungs nearly untouched. In-Saddle needs no such cut
+at these numbers (§10.3's table), which is decision 5 earning its keep on the first measurement taken.
 
 ### 11.3 Five of six disciplines carry the wrong show noise — fix before tuning In-Saddle
 
@@ -876,6 +918,25 @@ Slice 0029 replaced that entirely — mean of four alleles, clamped to a 40-poin
 noise 1 instead of 6 — so the real population spread is much tighter now and varies by breed as well as
 by discipline. The right fix is to re-derive all six against the engine as built, which
 `horse-lab.mjs` can do, then one data migration. No code changes.
+
+> **Re-derived 2026-08-09 (`horse-lab.mjs noise`), and it does not support the paragraphs above.**
+> §6.5's rule is "keep noise in the same proportion to signal that a conformation class has". Measured
+> against the engine as built, at every quality band, a **single-band conformation population spreads
+> about 2.5 points, not ~10** — slice 0028's dealt bands and slice 0029's window clamp both collapsed
+> the variance §6.5 assumed. `show_noise_sd` 5 is therefore already about **2× the signal** in a
+> conformation class, not half of it. Held to that same proportion, migration `0108`'s five values
+> (5.5–7.3) come out roughly in proportion, and **barrels at 3.0 is the outlier in the other
+> direction** — the least luck-driven class in the game, at 0.41× the conformation ratio. Stable at
+> `--band low`, `mid` and `high`.
+>
+> The direction of the whole finding is therefore reversed: the case is not "five are too lucky" but
+> "conformation is now much luckier than anything, and barrels is the odd one out." What has *not*
+> been settled is the reference population — measured within one band (a rank-bracketed class, which
+> is what a child actually enters) against measured across the whole population — and that choice
+> moves every implied value. The `noise` command prints both readings and deliberately does not pick.
+>
+> **The instruction stands and the premise does not.** Re-derive before tuning In-Saddle; do not write
+> the migration from this section's original reading of which five are wrong.
 
 §6.5 anticipated exactly this: *"These are estimates off the founder distribution, not measurements.
 Check them against real entries after the first few shows and retune the rows; they are reference data,
