@@ -80,6 +80,7 @@ import { buildEvaluationStatements, evaluationCost, getLatestEvaluation } from '
 import { getAbilityWordsForHorse } from '../db/abilityTests';
 import { planTimeWarp, buildTimeWarpStatements } from '../db/timeWarp';
 import { parseIdealVector, traitScoreFor } from '../engines/showing/score';
+import { parseAbilityRanges, windowFor, type AbilityRanges, type AbilityWindow } from '../engines/breeds/abilityRange';
 import type { TraitCode } from '../engines/genetics/polygenic';
 import type { ConfigValues } from '../lib/config-cache';
 import {
@@ -269,6 +270,12 @@ export interface AbilityDisplayRow {
   code: TraitCode;
   name: string;
   label: ConformationLabel;
+  /** Slice 0029 §9.2 (recommended by the parent slice, built this session): this horse's own
+   * registry breed's floor/ceiling window for this trait, or null for a breed with no window at
+   * all (still generates, not judged). Turns a demoralising word into a legible one without leaking
+   * anything the word itself hasn't already - the range is a fact about the breed, never about this
+   * horse's own genotype. */
+  range: AbilityWindow | null;
 }
 
 /**
@@ -280,11 +287,12 @@ export interface AbilityDisplayRow {
  * ability - the same distinction the paid evaluation draws between "judged now" and "judged at
  * maturity", except here the class itself already did the judging.
  */
-function abilityRowsForHorse(traitRows: QuantitativeTraitRow[], words: Map<TraitCode, ConformationLabel>): AbilityDisplayRow[] {
+function abilityRowsForHorse(traitRows: QuantitativeTraitRow[], words: Map<TraitCode, ConformationLabel>, ranges: AbilityRanges): AbilityDisplayRow[] {
   return ABILITY_TRAITS.map((trait) => ({
     code: trait,
     name: traitRows.find((t) => t.code === trait)?.name ?? trait,
     label: words.get(trait) ?? 'unknown',
+    range: windowFor(ranges, trait),
   }));
 }
 
@@ -1121,7 +1129,7 @@ export async function horsePageRoute(ctx: RequestContext, horseId: number): Prom
   // already earned this horse (never recomputed live - see abilityRowsForHorse's own comment).
   const abilityTraitRows = await getAbilityTraits(ctx.env);
   const abilityWords = await getAbilityWordsForHorse(ctx.env, horse.id);
-  const abilityRows = abilityRowsForHorse(abilityTraitRows, abilityWords);
+  const abilityRows = abilityRowsForHorse(abilityTraitRows, abilityWords, parseAbilityRanges(breed?.ability_ranges ?? null));
   // Grouped by class type (Conformation vs. each discipline) rather than a single flat list: a
   // made-up show name tells a player nothing, but which kind of class a result came from does.
   const [recentResultsRaw, currentRanks, rankProgress] = await Promise.all([

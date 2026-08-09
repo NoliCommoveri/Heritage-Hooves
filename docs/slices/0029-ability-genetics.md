@@ -1,6 +1,8 @@
 # Slice 0029 — Ability genetics
 
-**Status:** specified, not built (2026-08-08).
+**Status:** built (engine substrate 2026-08-09 session 1; generation-side wiring, admin editor, and
+the Ability card's breed-range line session 2, same day). **The world reset in §8 has not run** —
+still needs the operator, same as §8 says; no living horse has an ability-locus genotype yet.
 
 **Read `docs/slices/0028-conformation-genetics.md` §2 before this document.** This slice is the
 ability-trait counterpart of that one, and it deliberately does *not* copy it. Where it departs, §2.1
@@ -329,11 +331,19 @@ Each numbered step is one migration or one module, and the repo deploys after ev
    `geneticValue` rather than branching inside it**, exactly as slice 0028 split
    `conformationGeneticValue` off — `geneticValue`'s `potential × 5 + noise` then has no callers left
    and should go.
-8. Wire the four generation call sites: `generateCandidate` (founding, consignment, NPC mint),
-   foal birth, `/admin/horses` create, and `mintFoundingHorses`' show-barn path.
-9. `/admin/breeds` gains an editor for `ability_ranges` and the horse page's Ability card gains the
-   §9.2 range line.
-10. Re-measure `docs/analysis/breeding-lab.mjs` (§6).
+8. **Done, session 2.** Wired the four generation call sites: `generateCandidate` (founding,
+   consignment, NPC mint), foal birth (`coverings.ts`'s `applyAbilityPrenatalRatchet`), and
+   `/admin/horses` create (already generic over every `loci` row - the fix was `renderAdminHorseNewPage`'s
+   locus-grouping map, which had no `ability_gene` entry). `mintFoundingHorses` covers both ordinary
+   NPC breeding stables and the show barn in one function, so no separate step was needed for it.
+9. **Done, session 2.** `/admin/breeds` gained a raw-JSON `ability_ranges` textarea per breed (the
+   CLAUDE.md §13 "a JSON blob edited directly is sufficient" precedent - there was and is no
+   form-field editor for `ideal_vector` either), validated server-side by
+   `abilityRange.ts`'s `validateAbilityRangesJson`. The horse page's Ability card gained the §9.2
+   range line.
+10. **Done, session 2.** Re-measured `docs/analysis/ability-lab.mjs` (§6.3/§6.4) — this document's
+    own tool, not `breeding-lab.mjs`, per §6.6's own note that this slice "sidesteps" teaching the
+    conformation ratchet to that tool.
 
 Note that `abilityValues` still calls `realization()` — ability keeps the age curve, unlike
 conformation (slice 0028 §2.4). Do not remove it here.
@@ -349,6 +359,12 @@ side by side. `node docs/analysis/ability-lab.mjs all` reproduces everything bel
 
 **These numbers are the reason the design in §2 is what it is. Re-run the lab before retuning §2.4 or
 §4 — do not reason about them from first principles.**
+
+**§6.3 and §6.4 re-measured 2026-08-09** against the ratchet's actual shipped rule — the addendum's
+"worst allele always +1 rung, plus 2 independent random draws among the other three" (3 rungs total),
+not the original §2.5 wording ("worst allele only, 2 rungs") these two tables first measured. §6.1
+and §6.2 are untouched by this: neither depends on the ratchet at all, only on founding generation
+(`dealAbilityForBand`/`applyAbilitySpecialistUpgrade`), so their numbers still stand as measured.
 
 ### 6.1 Breed separation (`separation`, 2,000 founders per breed, band=mid)
 
@@ -384,35 +400,46 @@ tightens (SD 10.8 → 6.7 at low band). The champion field is now meaningfully a
 
 ### 6.3 Foals vs midparent (`foals`, 8,000 pairings, all eight breeds)
 
+Re-measured 2026-08-09 under the addendum's ratchet rule (`node docs/analysis/ability-lab.mjs foals
+--runs 8000`):
+
 | engine | ≥ midparent | mean gain | SD | 5 in a row worse |
 |---|---|---|---|---|
 | today | 50.8% | −0.2 | **12.9** | 2.88% |
-| proposed, no care | 62.0% | +0.7 | **3.0** | 0.79% |
-| proposed, with care | **78.0%** | +2.1 | 2.9 | **0.05%** |
+| proposed, no care | 64.2% | +1.0 | **3.2** | 0.59% |
+| proposed, with care | **85.2%** | +2.8 | 2.9 | **0.01%** |
 
-The SD collapse from 12.9 to 3.0 is the headline, not the percentage: today a foal swings ±26 points
-around its parents for reasons no player can see or influence. Five consecutive foals below midparent
-goes from **1 in 35 pairings to 1 in 2,000** with mare care.
+The SD collapse from 12.9 to ~3 is still the headline, not the percentage: today a foal swings ±26
+points around its parents for reasons no player can see or influence. Five consecutive foals below
+midparent goes from **1 in 35 pairings to 1 in ~10,000** with mare care (down from the original
+worst-only rule's 1 in 2,000 — the addendum's extra two rungs per event show up directly here).
 
-The +0.7 vs +2.1 mean gain is exactly the operator's baseline/care split working as specified: the
-free ratchet hits one of three eligible traits at random, so any one trait improves a third as often
-as it does under care (0.67 ≈ 2 × ⅓).
+The +1.0 vs +2.8 mean gain reflects the addendum's 3-rungs-per-event total (1 guaranteed + 2 random)
+against the original design's 2: baseline still touches one of three eligible traits at random, care
+touches all three, so the ratio between them (roughly 1:3) is unchanged even though both numbers rose
+with the larger per-event budget.
 
 ### 6.4 A breeding programme (`programme`, 300 runs, best-of-4 foals, low-band founding pair)
 
-Share of lines whose best horse meets the champion bar, by generation:
+Re-measured 2026-08-09 under the addendum's ratchet rule (`node docs/analysis/ability-lab.mjs
+programme --gens 8 --runs 300` and the same with `--care true`). Share of lines whose best horse
+meets the champion bar, by generation:
 
 | gen | today | proposed, no care | proposed, with care |
 |---|---|---|---|
 | 0 | 22% | 0.3% | 0.3% |
-| 2 | 46% | 5% | 8.5% |
-| 4 | **72%** | 13% | 33.5% |
-| 6 | 88% | 27% | 61% |
-| 8 | **97%** (median pinned at the 99 clamp) | 44% | 73% |
+| 2 | 46% | 6.0% | 12.7% |
+| 4 | **72%** | 18.3% | 43.0% |
+| 6 | 88% | 29.7% | 77.0% |
+| 8 | **97%** (median pinned at the 99 clamp) | 49.0% | 86.7% |
 
-Today's column is §1.4's runaway. The proposed columns are a real climb that does not finish: a
-careful line crosses the champion bar around **generation 5** and is comfortably past it by 8, and it
-**cannot** run away — generation 8's maximum is 94, the Quarter Horse speed ceiling, exactly.
+Today's column is §1.4's runaway, unchanged. The proposed columns climb faster than the original
+worst-only design measured (the addendum's own §4 harness — a narrower, QH-only bench — found 27.2%
+vs 17.6% at generation 4 for the same comparison): a careful line with mare care now crosses the
+champion bar around **generation 4-5** rather than 5, and it still **cannot** run away — generation
+8's maximum is 94, the Quarter Horse speed ceiling, exactly, same as before. The no-care column stays
+a slow, real climb (49% by generation 8) rather than a guarantee, which is the intended shape: the
+free ratchet is a floor, not the fast path.
 
 ### 6.5 The bound holds
 
@@ -478,20 +505,22 @@ mediocre word forever no matter how well the horse is bred.
 Absolute is honest and it matches how the horse is actually scored in a class, so it should stay.
 But the reading a child takes from it is wrong, which §9.2 fixes rather than the banding.
 
-**9.2 — Recommended, not yet decided: name the breed's range on the Ability card.**
+**9.2 — Built 2026-08-09 (session 2), following the recommendation.**
 
-One muted line under each trait — `Stamina: Acceptable (Quarter Horses range 22–58)` — turns a
-demoralising word into a legible one, costs one render change, and tells a child what their horse is
-*for*. It leaks no truth the ability test has not already been paid for, since the range is a fact
-about the breed and not about the horse. **Recommend building it; the operator has not confirmed.**
+A muted line under each trait — `<breed name> range <floor>-<ceiling>` — on the horse page's Ability
+card (`src/render/horses.ts`'s `abilityCard`), shown whenever this horse's own registry breed has a
+window for that trait. Turns a demoralising word into a legible one and tells a child what their
+horse is *for*, leaking no truth the ability test has not already been paid for (the range is a fact
+about the breed, never about the horse). Omitted entirely for a cross or a breed with no window,
+rather than guessed at.
 
-**9.3 — `ability_ratchet_rungs` — RESOLVED at 2 by measurement (§6.4).**
-
-At 3, a careful line crosses the champion bar by generation 4 and is pinned against its breed ceiling
-by generation 8 (87% of lines at the bar, median 94 of a possible 94) — the improvement runs out and
-breeding stops having anything left to do. At 2, the same line crosses around generation 5 and is at
-73% by generation 8 with room still above it. Keep 2. It stays a live tunable, so a retune costs an
-`/admin/config` edit and not a deploy.
+**9.3 — SUPERSEDED by the addendum ("Addendum to Slice 0029 — the ratchet's allele-selection rule",
+2026-08-08). `ability_ratchet_rungs` was never seeded; §2.5's original "worst allele only" wording
+never shipped.** The addendum replaces the single scalar with two config values —
+`ability_ratchet_worst_rungs` (1) and `ability_ratchet_random_draws` (2), three rungs total per event
+— and its own §4 measured that rule against three alternatives before adopting it. See the addendum
+itself for the reasoning; this slice's §6.3/§6.4 were re-measured against the shipped rule on
+2026-08-09.
 
 **9.4 — Does the round-robin specialist still make sense at all?**
 

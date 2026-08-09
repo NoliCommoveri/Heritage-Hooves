@@ -7,14 +7,13 @@ import { nowUtcSeconds } from '../lib/time';
 import { randomSeed, deriveSeed } from '../lib/rng';
 import type { Config } from '../lib/config-cache';
 import { getBreedById } from './breeds';
-import { getSpecializableAbilityTraits } from './disciplines';
-import { parseAbilityBias } from '../engines/breeds/identity';
 import { buildFoundingHorseInsertStatements, countAliveHorses } from './horses';
 import { parseAllelePool } from '../engines/founding/pool';
 import { generateCandidate } from '../engines/founding/generate';
 import { generateFoundingName } from '../engines/founding/names';
 import { parseGenotype, serializeGenotype } from '../engines/genetics/genotype';
 import { parseIdealVector } from '../engines/showing/score';
+import { parseAbilityRanges } from '../engines/breeds/abilityRange';
 import { getEnabledConditions, getLethalTriggers } from './health';
 import type { LifespanRollConfig } from '../engines/ageing/lifespan';
 
@@ -174,14 +173,11 @@ export async function chooseBreedForOffer(env: Env, offerId: number, breedId: nu
   // Slice 0010 §4.3: no candidate offered here can ever be homozygous-affected for a lethal
   // condition - such a horse would have died as a foal and cannot exist as an adult in a batch.
   const lethalTriggers = await getLethalTriggers(env);
-  // Slice 0019 Parts A/B: null for seven of the eight breeds today (§10's common path, not an edge
-  // case) skips Part A; an empty eligible list (no enabled discipline weights any ability trait)
-  // skips Part B. Both are computed once per offer, not per candidate - identical for every slot.
+  // Slice 0019 Part A / slice 0029 §2.4: null for a breed with no ideal_vector or ability_ranges
+  // skips the corresponding specialist entirely - both are computed once per offer, not per
+  // candidate, identical for every slot.
   const breedIdealVector = breed.ideal_vector ? parseIdealVector(breed.ideal_vector) : null;
-  const eligibleAbilityTraits = await getSpecializableAbilityTraits(env);
-  // Migration 0141: the breed's ability leaning, likewise parsed once per offer rather than per
-  // candidate. Null (no leaning decided) parses to {} and every trait draws at the band chance.
-  const abilityBias = parseAbilityBias(breed.ability_bias);
+  const breedAbilityRanges = parseAbilityRanges(breed.ability_ranges);
   // Slice 0028 §2.5: the offer's own quality_band (already snapshotted at mint time) resolves to
   // this batch's pair-specs from the LIVE config - config.values.quality_bands can be retuned after
   // an offer is minted, same as every other live tunable this generator reads (CLAUDE.md §5.5 only
@@ -220,9 +216,8 @@ export async function chooseBreedForOffer(env: Env, offerId: number, breedId: nu
       seed: candidateSeed,
       lethalTriggers,
       breedIdealVector,
-      eligibleAbilityTraits,
-      abilitySpecialistPotential: config.values.founding_ability_specialist_potential,
-      abilityBias,
+      breedAbilityRanges,
+      abilityPairSpecs: bandConfig.ability_specs,
     });
     const { originPrefix, namePart } = generateFoundingName(candidateSeed);
 

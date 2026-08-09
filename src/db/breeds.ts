@@ -23,10 +23,10 @@ export interface BreedRow {
    * the Quarter Horse until their own stage lands. Parse with src/engines/showing/score.ts's
    * parseIdealVector. */
   ideal_vector: string | null;
-  /** Migration 0141. JSON, { v: 1, traits: { <ability trait code>: <offset> } }, or null. An offset
-   * to the quality band's polygenic_one_chance when a horse of this breed is generated - the only
-   * thing in the game that makes a breed born better at one ability than another. Null means no
-   * leaning. Parse with src/engines/breeds/identity.ts's parseAbilityBias. */
+  /** Migration 0141, retired by slice 0029 §2.2 (migration 0192 zeroes every row). JSON, { v: 1,
+   * traits: { <ability trait code>: <offset> } }. Nothing in this codebase reads this column any
+   * more - see ability_ranges below, which replaced it. Column kept rather than dropped (a `breeds`
+   * rebuild is not worth it for one column). */
   ability_bias: string | null;
   /** Migration 0143. JSON, { v: 1, disciplines: { <disciplines.code>: <multiplier> } }, or null.
    * How suited this breed is to each discipline, multiplied into a discipline class's final score.
@@ -145,6 +145,20 @@ export async function updateBreedImageCounts(env: Env, counts: { breedId: number
   const statements = counts.map((c) =>
     env.DB.prepare('UPDATE breeds SET image_count = ? WHERE id = ?').bind(c.imageCount, c.breedId)
   );
+  await env.DB.batch(statements);
+  breedsCache = null;
+}
+
+/**
+ * Slice 0029 §5 step 9: /admin/breeds' ability_ranges editor, the same "read-validate-in-the-route,
+ * write-here" split updateBreedImageCounts uses. `json` is null to clear a breed's window back to
+ * "still generates, not judged" (§7 test 8) - the route already validated a non-null value with
+ * abilityRange.ts's validateAbilityRangesJson before calling this, so this function trusts it as-is
+ * rather than re-parsing.
+ */
+export async function updateBreedAbilityRanges(env: Env, updates: { breedId: number; json: string | null }[]): Promise<void> {
+  if (updates.length === 0) return;
+  const statements = updates.map((u) => env.DB.prepare('UPDATE breeds SET ability_ranges = ? WHERE id = ?').bind(u.json, u.breedId));
   await env.DB.batch(statements);
   breedsCache = null;
 }

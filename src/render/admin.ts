@@ -1049,6 +1049,20 @@ export function renderBreedsAdminPage(params: {
         </div>`;
     });
 
+  // Slice 0029 §5 step 9: one raw JSON textarea per breed, the CLAUDE.md §13 "a JSON blob edited
+  // directly is sufficient" precedent - there is no form-field editor for ideal_vector either, and
+  // this doesn't invent one for ability_ranges. Blank clears the breed's window entirely (§7 test
+  // 8's "still generates, not judged" fallback). Pretty-printed on read so the operator is editing
+  // the same shape migration 0188 ships, not a single unreadable line.
+  const abilityRangeSections = params.breeds.map((b) => {
+    const value = b.ability_ranges ? JSON.stringify(JSON.parse(b.ability_ranges), null, 2) : '';
+    return html`
+      <div class="card">
+        <h3>${b.name} <span class="muted">(${b.code})</span></h3>
+        <textarea name="ability_ranges_${String(b.id)}" rows="8" style="width:100%;font-family:monospace" form="breed-counts" placeholder="no window - generates unclamped">${value}</textarea>
+      </div>`;
+  });
+
   const body = html`
     <h1>Breeds</h1>
     ${errorBox(params.error)}
@@ -1069,6 +1083,9 @@ export function renderBreedsAdminPage(params: {
     <h2>Picture labels</h2>
     <p class="muted">Optional. Type a short note for a picture so you can tell them apart when picking - it's just for your own reference here, it never changes what the picker shows the kids beyond the note itself. Leave a box blank to remove its label.</p>
     ${labelSections.length ? labelSections : html`<p class="muted">No pictures uploaded yet.</p>`}
+    <h2>Ability ranges</h2>
+    <p class="muted">Each breed's floor/ceiling window per ability trait (stamina, jump_scope, speed, trainability, agility) - the shape migration 0188 seeds, edited directly. Every floor and ceiling must sit on the rung ladder (2, 6, 10, ... 98) with floor strictly below ceiling. A blank box means this breed generates with no window at all - unclamped, and not judged against a bound. Changing this only reaches horses generated AFTER the change; it never touches a horse that already exists.</p>
+    ${abilityRangeSections}
     <button type="submit" form="breed-counts">Save</button>
   `;
   return shell(params.world, body, 'Breeds', 'breeds');
