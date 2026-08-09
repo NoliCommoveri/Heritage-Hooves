@@ -140,6 +140,14 @@ import {
   unresolvedStudBookingForStallion,
 } from '../db/stud';
 import { incidentsForHorse, treatOneIncident, openIncidentHorseIds, acuteCarePenaltyMapForHorses } from '../db/incidents';
+import { getEnabledDisciplines } from '../db/disciplines';
+import { trackOf } from '../engines/training/programmes';
+import {
+  getHorseTrainingRows,
+  getInProgressTrainingProgramme,
+  startTrainingProgramme,
+  recordTrainingSession,
+} from '../db/training';
 import { buildEventStatement } from '../db/events';
 
 /** Also used by src/routes/world.ts (slice 0016 §6): a colour-and-markings sentence is public
@@ -2470,6 +2478,120 @@ export async function horseTreatRoute(ctx: RequestContext, horseId: number): Pro
   });
   if (!treated) return redirect(horsePageUrl(horseId, 'care'));
   return redirect(horsePageUrl(horseId, 'care', { incident_treated: '1' }));
+}
+
+/**
+ * /horses/:id/train - slice 0027 phase 1 (§3). One sub-path, one `action` field ('start' or
+ * 'session'), the shape /care and /stud already use (§6.3). Built now so judgeOneClass's scorer
+ * wiring has something real behind it; the Training card that links here is phase 2's job (§12 -
+ * "a route with no link to it yet is not a defect").
+ *
+ * `programme` on a start POST is the raw programme_code ('groundwork' or 'saddle:<code>'),
+ * re-derived and re-validated here rather than trusted from the form - the same discipline every
+ * other POST in this file follows, and there is no picker yet to have built it correctly in the
+ * first place.
+ */
+export async function horseTrainRoute(ctx: RequestContext, horseId: number): Promise<Response> {
+  const horse = await getHorse(ctx.env, horseId);
+  if (!horse) return notFound();
+  const ownerStable = await getStableById(ctx.env, horse.owner_stable_id);
+  if (!ownerStable || ownerStable.account_id !== ctx.account!.id) return notFound();
+  if (horse.status !== 'alive') return notFound();
+
+  const form = await parseForm(ctx.request);
+  const fail = (message: string) => redirect(horsePageUrl(horseId, 'shows', { train_error: message }));
+
+  // §3.2: a free session inside a running programme. Barred (not refused with money/turns
+  // involved) while at pasture/settling or with an open incident - "the clock runs, sessions
+  // stop" (§3.4).
+  if (form.action === 'session') {
+    const availability = availabilityForHorse(horse, ctx.config.values, ctx.world.game_day);
+    if (!availability.available) {
+      return fail(
+        availability.reason === 'at_pasture'
+          ? `${displayNameFor(horse)} is out at pasture and cannot train.`
+          : `${displayNameFor(horse)} is still settling in after coming home from pasture.`
+      );
+    }
+    const hasOpenIncident = (await openIncidentHorseIds(ctx.env, [horse.id])).has(horse.id);
+    if (hasOpenIncident) return fail(`${displayNameFor(horse)} has an open incident and cannot train right now.`);
+
+    // recordTrainingSession's own WHERE clause is both the "is anything in progress" check and the
+    // once-per-tick_seq cap (§3.2) - a single guarded UPDATE, so there is nothing further to check
+    // here before calling it.
+    const done = await recordTrainingSession(ctx.env, horse.id, ctx.world.tick_seq, ctx.world.game_day);
+    if (!done) return fail(`${displayNameFor(horse)} has already worked today, or has no programme in progress.`);
+    return redirect(horsePageUrl(horseId, 'shows', { training_session_done: '1' }));
+  }
+
+  if (form.action !== 'start') return redirect(horsePageUrl(horseId, 'shows'));
+
+  const programmeCode = typeof form.programme === 'string' ? form.programme : '';
+  let track: ReturnType<typeof trackOf> | null;
+  try {
+    track = trackOf(programmeCode);
+  } catch {
+    track = null;
+  }
+  if (!track) return fail('Choose a training programme.');
+
+  // §3.1: "the programme code is a discipline that is not enabled" - existing levels in a
+  // discipline later disabled are untouched (slice 0017a §6's rule); this only gates a NEW
+  // enrolment.
+  if (track === 'in_saddle') {
+    const disciplineCode = programmeCode.slice('saddle:'.length);
+    const enabled = await getEnabledDisciplines(ctx.env);
+    if (!enabled.some((d) => d.code === disciplineCode)) return fail('That discipline is not currently open for training.');
+  }
+
+  const trackConfig = ctx.config.values.training_tracks[track];
+  const ageGameDays = ctx.world.game_day - horse.born_game_day;
+  if (ageGameDays < trackConfig.min_age_game_days) return fail(`${displayNameFor(horse)} is too young for this yet.`);
+
+  // Slice 0009 §3.4 names training explicitly in the debt rule.
+  if (!canTakeOnCost(ownerStable.balance)) {
+    return fail(`${ownerStable.name} is ${String(Math.abs(ownerStable.balance))} in the red. Win a show, sell a horse, or ask a grown-up to add money first.`);
+  }
+
+  // §11.1, resolved 2026-08-09: one programme at a time, in EITHER track - not scoped to the
+  // requested programmeCode.
+  const inProgress = await getInProgressTrainingProgramme(ctx.env, horse.id);
+  if (inProgress) return fail(`${displayNameFor(horse)} already has a training programme in progress.`);
+
+  const trainingRows = await getHorseTrainingRows(ctx.env, horse.id);
+  const currentLevel = trainingRows.find((r) => r.programme_code === programmeCode)?.level ?? 0;
+  const topLevel = trackConfig.factors.length - 1;
+  if (currentLevel >= topLevel) return fail(`${displayNameFor(horse)} already holds the top level in this programme.`);
+
+  const availability = availabilityForHorse(horse, ctx.config.values, ctx.world.game_day);
+  if (!availability.available) {
+    return fail(
+      availability.reason === 'at_pasture'
+        ? `${displayNameFor(horse)} is out at pasture. Bring her into the barn first.`
+        : `${displayNameFor(horse)} is still settling in after coming home from pasture.`
+    );
+  }
+  const hasOpenIncident = (await openIncidentHorseIds(ctx.env, [horse.id])).has(horse.id);
+  if (hasOpenIncident) return fail(`${displayNameFor(horse)} has an open incident and cannot start training right now.`);
+
+  // Slice 0009 Part B §5.3: check, act, then spend.
+  const actionsLeft = actionsLeftFor(ctx);
+  if (actionsLeft !== null && actionsLeft < ACTION_COSTS.start_training) return fail(turnsRefusalMessage(ctx));
+
+  await startTrainingProgramme(ctx.env, {
+    horseId: horse.id,
+    horseName: displayNameFor(horse),
+    programmeCode,
+    ownerStableId: ownerStable.id,
+    accountId: ownerStable.account_id,
+    cost: trackConfig.programme_cost,
+    lengthGameDays: trackConfig.programme_game_days,
+    effectivenessSpread: trackConfig.effectiveness_spread,
+    gameDay: ctx.world.game_day,
+  });
+
+  await spendAction(ctx.env, ctx.account!.id, ctx.world.tick_seq, ctx.config.values.actions_per_tick, ACTION_COSTS.start_training);
+  return redirect(horsePageUrl(horseId, 'shows', { training_started: '1' }));
 }
 
 /**

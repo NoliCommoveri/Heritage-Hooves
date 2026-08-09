@@ -105,4 +105,27 @@ describe('scoreEntry', () => {
     const result = scoreEntry({ expressed: ASH, ideal: QH_IDEAL, judgeWeights: BALANCED, falloff: 2.0, noise: 1.5, ageModifier: 0.85 });
     expect(result.finalScore).toBeCloseTo(result.rawScore * 0.85 + 1.5, 10);
   });
+
+  // Slice 0027 §2.3 test 15: scoreEntry gains a trainingFactor parameter - the defaulted-parameter
+  // guarantee, for the one scorer gaining it rather than already having it (scoreAbilityEntry has
+  // carried trainingFactor since slice 0012).
+  it('omitting trainingFactor produces the same result as passing 1.0 explicitly', () => {
+    const omitted = scoreEntry({ expressed: ASH, ideal: QH_IDEAL, judgeWeights: BALANCED, falloff: 2.0, noise: 2.0, careModifier: 0.95, ageModifier: 0.9 });
+    const explicit = scoreEntry({
+      expressed: ASH,
+      ideal: QH_IDEAL,
+      judgeWeights: BALANCED,
+      falloff: 2.0,
+      noise: 2.0,
+      careModifier: 0.95,
+      ageModifier: 0.9,
+      trainingFactor: 1.0,
+    });
+    expect(omitted).toEqual(explicit);
+  });
+
+  it('trainingFactor: 1.06 produces exactly rawScore * 1.06 + noise, care and age held at 1.0', () => {
+    const result = scoreEntry({ expressed: ASH, ideal: QH_IDEAL, judgeWeights: BALANCED, falloff: 2.0, noise: 1.5, trainingFactor: 1.06 });
+    expect(result.finalScore).toBeCloseTo(result.rawScore * 1.06 + 1.5, 10);
+  });
 });

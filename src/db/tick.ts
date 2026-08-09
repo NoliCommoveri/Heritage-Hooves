@@ -21,6 +21,7 @@ import { foalDuePregnancies } from './pregnancies';
 import { createDueShows, judgeDueShowClasses } from './shows';
 import { chargeUpkeep } from './upkeep';
 import { noticeCareDue } from './care';
+import { completeDueTrainingProgrammes } from './training';
 import { rollAcuteIncidents, resolveAcuteIncidents } from './incidents';
 import { deleteOldEvents } from './events';
 import { expireListings } from './listings';
@@ -141,6 +142,9 @@ export async function executeTick(env: Env, params: ExecuteTickParams): Promise<
       // deleteOldEvents (an event written this tick is subject to the same retention pass as any
       // other, the same reasoning every other event-writing stage above already follows).
       await noticeCareDue(env, newGameDay, config);
+      // Slice 0027 §3.3/§12 phase 1: immediately after noticeCareDue, per the slice document's own
+      // placement instruction - training completion is maintenance bookkeeping in the same spirit.
+      await completeDueTrainingProgrammes(env, newGameDay, config);
       // Slice 0020 §7.3: after noticeCareDue - care state should be settled for the game day before
       // it is read as an onset-risk input, the same reasoning noticeCareDue's own placement after
       // chargeUpkeep already follows. Onset before resolution within the same tick: an incident

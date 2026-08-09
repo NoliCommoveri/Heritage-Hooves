@@ -63,4 +63,12 @@ describe('every handled sub-path is reachable through its route regex', () => {
     expect(match![1]).toBe('42');
     expect(match![2]).toBe('/treat');
   });
+
+  // Slice 0027 §6.3/§9 test 13: the same precedent as /treat above, for /train.
+  it('POST /horses/:id/train reaches the train handler', () => {
+    const match = '/horses/42/train'.match(routeRegex('HORSE_ROUTE'));
+    expect(match).not.toBeNull();
+    expect(match![1]).toBe('42');
+    expect(match![2]).toBe('/train');
+  });
 });

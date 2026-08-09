@@ -70,7 +70,12 @@ export type EventKind =
   | 'stud_booked'
   | 'incident_onset'
   | 'incident_resolved'
-  | 'gelded';
+  | 'gelded'
+  // Slice 0027 §3.1/§3.3: starting and completing a training programme. Payload shapes:
+  //   training_started   -> {"v":1,"horse_name":"...","label":"Groundwork"}
+  //   training_completed -> {"v":1,"horse_name":"...","label":"Dressage","word":"Working"}
+  | 'training_started'
+  | 'training_completed';
 
 export interface EventRow {
   id: number;

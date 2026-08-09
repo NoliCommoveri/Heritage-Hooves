@@ -30,6 +30,7 @@ const KIND_LABELS: Record<LedgerKind, string> = {
   time_warp: 'Grew a horse up',
   gelding: 'Gelding',
   prenatal_care: 'Prenatal care',
+  training: 'Training',
 };
 
 export function renderMoneyPage(params: {

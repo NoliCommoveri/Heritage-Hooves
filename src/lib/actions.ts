@@ -17,8 +17,8 @@ export function actionsRemaining(account: AccountActionState, tickSeq: number, a
 }
 
 /** The list of what costs a turn lives in one place, so the next slice adds to it rather than
- * hunting for the pattern. Future entries: 'list_horse', 'start_training' - decided in
- * conversation, 2 Aug 2026. genotype_test added by slice 0010 - a panel is one action, not four
+ * hunting for the pattern. Future entries: 'list_horse' - decided in conversation, 2 Aug 2026.
+ * genotype_test added by slice 0010 - a panel is one action, not four
  * (see /horses/:id/test's route, which spends this once regardless of how many conditions were
  * bought together). buy_horse added by slice 0017 §2.5 - a purchase is a real decision and should
  * compete with breeding, showing and testing for the day's turns. **Listing a horse stays free and
@@ -37,7 +37,10 @@ export type ActionKind =
   | 'book_stud'
   | 'time_warp'
   | 'geld'
-  | 'prenatal_care';
+  | 'prenatal_care'
+  // Slice 0027 §3.1 (decision 3): starting a training programme costs money and one turn. A session
+  // inside a running programme is free of both (§3.2) and has no ActionKind of its own.
+  | 'start_training';
 
 export const ACTION_COSTS: Record<ActionKind, number> = {
   book_covering: 1,
@@ -60,6 +63,7 @@ export const ACTION_COSTS: Record<ActionKind, number> = {
   // Slice 0028 §2.7: mare prenatal care, spent ON TOP OF book_covering's own turn when bought on the
   // same covering - "plus one turn" in the slice document's own words, not a substitute for it.
   prenatal_care: 1,
+  start_training: 1,
 };
 
 /** The next tick slot's time of day, for the "more arrive at..." refusal message (§5.4). Purely

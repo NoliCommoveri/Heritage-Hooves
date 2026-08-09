@@ -44,7 +44,7 @@ import { conformationLabelRowsFor } from '../db/conformationLabels';
 import { buildEvaluationSectionView } from './horses';
 import type { EvaluationSectionView } from '../render/horses';
 import { getBreeds, type BreedRow } from '../db/breeds';
-import { getDisciplines } from '../db/disciplines';
+import { getDisciplines, getEnabledDisciplines } from '../db/disciplines';
 import { getEnabledConditions, getKnowledgeForHorse, conditionsPanelForHorse } from '../db/health';
 import { getShowSummary, listRecentResultsForHorse, listOpenEntriesForHorse, horseClassRanksMap, highestRanksForHorses } from '../db/shows';
 import { getActivePregnancyForMare } from '../db/pregnancies';
@@ -422,6 +422,13 @@ export async function listingBuyRoute(ctx: RequestContext, listingId: number): P
   const sellerStable = await getStableById(ctx.env, listing.seller_stable_id);
   if (!sellerStable) return notFound();
 
+  // Slice 0027 §3.4: buying out of an NPC stable writes real horse_training rows, so the horse
+  // doesn't silently get worse the instant it changes hands.
+  const npcTrainingSeed =
+    sellerStable.is_npc === 1
+      ? { trainingTracks: ctx.config.values.training_tracks, disciplineCodes: (await getEnabledDisciplines(ctx.env)).map((d) => d.code) }
+      : undefined;
+
   const result = await sellListing(ctx.env, {
     listing,
     horseName,
@@ -433,6 +440,7 @@ export async function listingBuyRoute(ctx: RequestContext, listingId: number): P
     sellerAccountId: sellerStable.account_id,
     gameDay: ctx.world.game_day,
     commissionPercent: ctx.config.values.market_commission_percent,
+    npcTrainingSeed,
   });
 
   // §7.3: two children can press buy on the same listing within the same second, and the route's

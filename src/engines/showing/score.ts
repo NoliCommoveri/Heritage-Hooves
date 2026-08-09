@@ -61,14 +61,21 @@ export interface ScoreEntryParams {
   judgeWeights: JudgeWeights;
   falloff: number;
   noise: number;
-  /** Not built yet (§3/§4.5) - pinned at 1.0 until the care/tack stage wires them in, the same way
-   * slice 0006's realization() carries trainingFactor/careFactor ahead of anything setting them. */
+  /** careModifier: wired in by slice 0013 (judgeOneClass passes the horse's real care.modifier).
+   * tackModifier: not built yet - pinned at 1.0 until that stage exists. */
   careModifier?: number;
   tackModifier?: number;
   /** Slice 0014 §2.3/§4.3: a horse's age-based decline. A separate multiplier from careModifier on
    * purpose - the care clamp would otherwise eat it (§2.3.1) - defaulting to 1.0 exactly like the
    * other two so a caller that predates this slice keeps producing today's number. */
   ageModifier?: number;
+  /** Slice 0027 §2.3: the Groundwork factor (level factor x effectiveness, §2.5) - this scorer's
+   * first real training parameter (scoreAbilityEntry has carried trainingFactor since slice 0012;
+   * this one never did, and the comment above pointed at realization() instead - §2.4 corrects
+   * that). Defaults to 1.0 so every caller that predates this slice keeps producing today's number
+   * (test 15). Multiplies AFTER the raw score, same position as careModifier/ageModifier -
+   * deliberately never inside realization() or conformationValues (§2.4). */
+  trainingFactor?: number;
 }
 
 /**
@@ -91,6 +98,7 @@ export function scoreEntry(params: ScoreEntryParams): ScoreResult {
   const careModifier = params.careModifier ?? 1.0;
   const tackModifier = params.tackModifier ?? 1.0;
   const ageModifier = params.ageModifier ?? 1.0;
+  const trainingFactor = params.trainingFactor ?? 1.0;
 
   const traits: TraitScoreBreakdown[] = [];
   let weightedSum = 0;
@@ -110,7 +118,7 @@ export function scoreEntry(params: ScoreEntryParams): ScoreResult {
   }
 
   const rawScore = weightSum > 0 ? weightedSum / weightSum : 0;
-  const finalScore = rawScore * careModifier * tackModifier * ageModifier + params.noise;
+  const finalScore = rawScore * careModifier * tackModifier * trainingFactor * ageModifier + params.noise;
 
   return { traits, weightSum, rawScore, noise: params.noise, finalScore };
 }

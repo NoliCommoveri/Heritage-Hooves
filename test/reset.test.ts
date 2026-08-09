@@ -15,6 +15,8 @@ const REFERENCES: Record<ResetTable, string[]> = {
   import_offers: ['stables', 'accounts', 'breeds'],
   horse_ability_words: ['horses', 'show_entries'],
   horse_class_ranks: ['horses', 'breeds', 'disciplines'],
+  horse_training: ['horses'],
+  training_programmes: ['horses'],
   show_entries: ['show_classes', 'horses', 'stables'],
   horse_show_summary: ['horses'],
   show_classes: ['shows', 'breeds', 'judges'],
