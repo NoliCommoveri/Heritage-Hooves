@@ -194,6 +194,11 @@ import m0193 from '../../migrations/0193_seed_discipline_eventing.sql';
 import m0194 from '../../migrations/0194_config_show_discipline_classes_per_show_eventing.sql';
 import m0195 from '../../migrations/0195_eventing_noise_increase.sql';
 import m0196 from '../../migrations/0196_gw_eventing_aptitude.sql';
+import m0197 from '../../migrations/0197_horse_training.sql';
+import m0198 from '../../migrations/0198_training_programmes.sql';
+import m0199 from '../../migrations/0199_show_entries_training_level_applied.sql';
+import m0200 from '../../migrations/0200_ledger_add_training_kind.sql';
+import m0201 from '../../migrations/0201_training_tracks_config.sql';
 
 export interface MigrationFile {
   name: string;
@@ -404,6 +409,11 @@ export const MIGRATIONS: MigrationFile[] = [
   { name: '0194_config_show_discipline_classes_per_show_eventing.sql', sql: m0194 },
   { name: '0195_eventing_noise_increase.sql', sql: m0195 },
   { name: '0196_gw_eventing_aptitude.sql', sql: m0196 },
+  { name: '0197_horse_training.sql', sql: m0197 },
+  { name: '0198_training_programmes.sql', sql: m0198 },
+  { name: '0199_show_entries_training_level_applied.sql', sql: m0199 },
+  { name: '0200_ledger_add_training_kind.sql', sql: m0200 },
+  { name: '0201_training_tracks_config.sql', sql: m0201 },
 ];
 
 const MIGRATIONS_TABLE = 'd1_migrations';

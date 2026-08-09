@@ -1,0 +1,12 @@
+-- Slice 0027 §5.3, migration 3 of 5 (phase 1): the training level a show entry was actually scored
+-- with, snapshotted at judging time - mirrors care_modifier_applied (migration 0071) and
+-- age_modifier_applied (migration 0075) exactly, finally keeping schema §6.4's own promise.
+--
+-- The training *factor* (level_factor x effectiveness) is not a column - it lives in
+-- score_breakdown's new `training` block instead, alongside the programme_code that produced it,
+-- because the factor table is a live tunable and is not snapshotted (the same reasoning migration
+-- 0143's aptitude block gives). This column is only ever the level, for filtering/display.
+--
+-- Defaults to 0 for every entry judged before this slice existed, same as level 0 reads today
+-- (Untrained) - they *were* judged with no training.
+ALTER TABLE show_entries ADD COLUMN training_level_applied INTEGER NOT NULL DEFAULT 0;

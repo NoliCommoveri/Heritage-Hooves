@@ -12,6 +12,7 @@ import type { FeedLevelsConfig } from '../engines/care/modifier';
 import type { PatternPenetrance } from '../engines/genetics/expression';
 import type { ShowRank } from '../engines/showing/eligibility';
 import type { AbilityPairSpec } from '../engines/ability/gene';
+import type { TrainingTracksConfig } from '../engines/training/factor';
 
 export interface ConfigValues {
   display_timezone: string;
@@ -460,6 +461,10 @@ export interface ConfigValues {
    * still needs for its NEXT promotion, never rewrites a rank it already holds. */
   show_rank_top3_required: number;
   show_rank_win_required: number;
+  /** Slice 0027 §2.2, migration 0201: Groundwork and In-Saddle, each tuned independently (decision
+   * 5) - one blob so a track is retuned as a unit from /admin/config, no deploy. See
+   * src/engines/training/factor.ts's TrainingTrackConfig for what each entry carries. */
+  training_tracks: TrainingTracksConfig;
 }
 
 export type ConfigFlags = Record<string, boolean>;

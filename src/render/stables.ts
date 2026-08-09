@@ -148,6 +148,15 @@ export function eventSentence(row: EventRow): AwayEvent {
     case 'gelded':
       sentence = `${str('horse_name', 'A stallion')} was gelded.`;
       break;
+    // Slice 0027 §3.1/§3.3: `label` is the human-readable track name ("Groundwork" or a
+    // discipline's own display name), baked into the payload at write time - eventSentence is pure
+    // and has no way to look a discipline's name up from its code.
+    case 'training_started':
+      sentence = `${str('horse_name', 'A horse')} started a ${str('label', 'training')} programme.`;
+      break;
+    case 'training_completed':
+      sentence = `${str('horse_name', 'A horse')}'s ${str('label', 'training')} programme has finished - ${str('horse_name', 'the horse')} is now ${str('word', 'more advanced')}.`;
+      break;
     default:
       sentence = row.kind;
   }

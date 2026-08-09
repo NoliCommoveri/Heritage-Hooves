@@ -59,6 +59,13 @@
     // Same again: reads migrations/0188_seed_breed_ability_ranges.sql off disk (slice 0029 §4), so
     // the seeded breed windows are asserted where they actually live.
     "test/breeds/abilityRange.test.ts",
-    "test/ability/gene.test.ts"
+    "test/ability/gene.test.ts",
+    // Slice 0027 phase 1: the same node:sqlite/node:fs shape as test/market/sale-d1.test.ts and its
+    // siblings above (training-d1, the /train route test) plus a source-reading pair reading
+    // src/engines/training/factor.ts and src/engines/conformation/model.ts off disk, the same reason
+    // test/breeds/abilityRange.test.ts is excluded.
+    "test/training/training-d1.test.ts",
+    "test/training/train-route-d1.test.ts",
+    "test/training/programmes.test.ts"
   ]
 }

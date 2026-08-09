@@ -136,6 +136,12 @@ export function buildDeleteHorseStatements(env: Env, horseId: number): D1Prepare
     // deletableHorseSql already requires no horse_show_summary row exists, so this always deletes
     // zero rows in practice. Listed anyway, for the same "named in one list or the other" invariant.
     env.DB.prepare('DELETE FROM horse_class_ranks WHERE horse_id = ?').bind(horseId),
+    // Slice 0027: horse_training and training_programmes both reference horses (horse_id). Same
+    // reasoning as horse_ability_words/horse_class_ranks directly above - training adds no
+    // permanence deletableHorseSql needs to guard (a horse with an in-progress or completed
+    // programme can still be pet-homed), so these are cleaned up rather than added as a keep-clause.
+    env.DB.prepare('DELETE FROM horse_training WHERE horse_id = ?').bind(horseId),
+    env.DB.prepare('DELETE FROM training_programmes WHERE horse_id = ?').bind(horseId),
     // Every listing this horse ever had, not just an open one - an earlier withdrawn or expired
     // listing points at it just as hard. None can be a 'sold' row: a sold horse belongs to whoever
     // bought it and is not in the seller's barn to be sent anywhere.

@@ -88,6 +88,12 @@ const HORSE_TABLES = [
   // as horse_show_summary right below it (a permanent fact a judged class leaves behind).
   'horse_ability_words',
   'horse_class_ranks',
+  // Slice 0027: horse_training and training_programmes both reference horses (horse_id) only - no
+  // dependency on show_entries, unlike horse_ability_words above, so they need only precede
+  // 'horses' itself. Placed beside the other two per-horse permanent-record tables for the same
+  // reason those are grouped together.
+  'horse_training',
+  'training_programmes',
   'show_entries',
   'horse_show_summary',
   'show_classes',
@@ -139,6 +145,8 @@ export const RESET_TABLE_LABELS: Record<ResetTable, string> = {
   import_offers: 'Founding-stock batches',
   horse_ability_words: 'Ability test results',
   horse_class_ranks: 'Show rank progress',
+  horse_training: 'Training levels',
+  training_programmes: 'Training programmes in progress',
   show_entries: 'Show entries',
   horse_show_summary: 'Horses\' show records',
   show_classes: 'Show classes',

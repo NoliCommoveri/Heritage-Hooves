@@ -644,15 +644,22 @@ export async function bringInFromPasture(
   gameDay: number
 ): Promise<boolean> {
   const frozen = frozenCareDays({ location: 'pasture', locationChangedGameDay: horse.location_changed_game_day }, gameDay);
-  const result = await env.DB.prepare(
-    `UPDATE horses
-        SET location = 'barn',
-            location_changed_game_day = ?,
-            last_farrier_game_day = MIN(last_farrier_game_day + ?, ?),
-            last_vet_game_day     = MIN(last_vet_game_day + ?, ?)
-      WHERE id = ? AND status = 'alive' AND location = 'pasture'`
-  )
-    .bind(gameDay, frozen, gameDay, frozen, gameDay, horse.id)
-    .run();
-  return (result.meta.changes ?? 0) > 0;
+  const results = await env.DB.batch([
+    env.DB
+      .prepare(
+        `UPDATE horses
+            SET location = 'barn',
+                location_changed_game_day = ?,
+                last_farrier_game_day = MIN(last_farrier_game_day + ?, ?),
+                last_vet_game_day     = MIN(last_vet_game_day + ?, ?)
+          WHERE id = ? AND status = 'alive' AND location = 'pasture'`
+      )
+      .bind(gameDay, frozen, gameDay, frozen, gameDay, horse.id),
+    // Slice 0027 §3.4: "at pasture - the programme pauses". Extends an in-progress programme's
+    // due_game_day by exactly the days credited back above, the same credit the care timers just
+    // got - one extra statement in a function that already does this job, so the programme never has
+    // to know location exists. A no-op (changes 0) for a horse with nothing in progress.
+    env.DB.prepare(`UPDATE training_programmes SET due_game_day = due_game_day + ? WHERE horse_id = ? AND status = 'in_progress'`).bind(frozen, horse.id),
+  ]);
+  return (results[0].meta.changes ?? 0) > 0;
 }

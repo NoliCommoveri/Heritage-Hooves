@@ -130,12 +130,19 @@ export interface RealizationConfig {
   ability_modifier_step: number;
 }
 
-/** §4.3. trainingFactor/careFactor default to 1.0 - not built yet (§3), wired in without changing
- * this function's shape once they are. */
-export function realization(ageYears: number, coi: number, config: RealizationConfig, trainingFactor = 1.0, careFactor = 1.0): number {
+/** §4.3. Slice 0027 §2.4: the trainingFactor/careFactor parameters slice 0006 carried here, unset
+ * since the day they were written, are gone for good - not merely left at their defaults. Wiring
+ * training in here would raise abilityValues' output, which judgeOneClass bands straight into the
+ * permanent horse_ability_words (decision 1's side door), and it would walk expressedValue back out
+ * through slice 0029's breed-window clamp (a trainingFactor > 1 defeats the clamp abilityGeneticValue
+ * already applied - §2.4's own "the bound would just stop being a bound"). Training multiplies in
+ * judgeOneClass's scorer call instead, exactly where slice 0029 §3 puts show noise: after the clamp,
+ * at scoring, never here. Do not add either parameter back - test 16 reads this signature off disk
+ * and fails if it grows a fourth argument. */
+export function realization(ageYears: number, coi: number, config: RealizationConfig): number {
   const atBirth = config.conformation_realization_at_birth;
   const base = Math.min(1, atBirth + (1 - atBirth) * (ageYears / config.conformation_maturity_years));
-  return base * (1 - coi * config.inbreeding_depression_factor) * trainingFactor * careFactor;
+  return base * (1 - coi * config.inbreeding_depression_factor);
 }
 
 /** §4.4. anchor is 50 for a bidirectional trait, 0 for a unidirectional one (anchorFor, traits.ts). */

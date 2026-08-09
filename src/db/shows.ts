@@ -36,6 +36,8 @@ import { isBarredFromShowing, isBarredFromShowingMap, getEnabledConditions, cond
 import { acquiredBarringFlags, acquiredBarringFlagsMap, acuteCarePenaltyMapForHorses } from './incidents';
 import { careModifierForHorse, availabilityForHorse } from './care';
 import { ageModifierForHorse } from './ageing';
+import { trainingProgrammeForClass, trackOf } from '../engines/training/programmes';
+import { trainingFactorFor } from '../engines/training/factor';
 
 function isUniqueConstraintError(err: unknown): boolean {
   return err instanceof Error && /unique constraint failed/i.test(err.message);
@@ -151,6 +153,11 @@ export interface ShowEntryRow {
    * same way and for the same reason as care_modifier_applied - its own column, not folded into it
    * (§2.3). 1.0 for every entry judged before this slice. */
   age_modifier_applied: number;
+  /** Slice 0027 §5.3. The training level this entry was actually judged with, snapshotted at
+   * judging time - the factor itself lives in score_breakdown.training instead (a live tunable, not
+   * snapshotted - the same reasoning migration 0143's aptitude block gives). 0 for every entry
+   * judged before this slice, and for every ability_test entry (decision 1). */
+  training_level_applied: number;
 }
 
 export interface HorseShowSummaryRow {
@@ -1747,9 +1754,13 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
   // horse; the show barn's own horses are always stamped current by the tick (§2.6), so their
   // modifier lands at 1.00 with no special case here.
   const feedLevelByStableId = new Map<number, string>();
+  // Slice 0027 §4: which owner stables are NPC-owned, gathered in the same loop (no extra queries) -
+  // an NPC horse reads MAX(stored level, that track's npc_level) rather than its own stored level.
+  const isNpcByStableId = new Map<number, boolean>();
   for (const stableId of new Set(Array.from(horseById.values()).map((h) => h.owner_stable_id))) {
     const stableRow = await getStableById(env, stableId);
     feedLevelByStableId.set(stableId, stableRow?.feed_level ?? 'standard');
+    isNpcByStableId.set(stableId, stableRow?.is_npc === 1);
   }
 
   // Slice 0014 §5.2: one query for horse_conditions, one for horse_knowledge, for the whole class -
@@ -1806,6 +1817,21 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
     }
   }
 
+  // Slice 0027 §2.1/§2.3: one programme code for the WHOLE class - class_type (plus discipline_code
+  // for a real discipline class) decides it, and every horse in this class is judged against the
+  // same track. null for ability_test (decision 1: training never reaches it). One batched query for
+  // every entered/topped-up horse's row in that one programme code, never one query per horse (§2.3's
+  // own "batch the lookup", the same discipline every other per-class map above already follows).
+  const trainingProgrammeCode = trainingProgrammeForClass(cls.class_type, cls.discipline_code);
+  const trainingByHorseId = new Map<number, { level: number; effectiveness: number }>();
+  if (trainingProgrammeCode !== null && allHorseIds.length > 0) {
+    const rows = await env.DB
+      .prepare(`SELECT horse_id, level, effectiveness FROM horse_training WHERE programme_code = ? AND horse_id IN (${allHorseIds.map(() => '?').join(',')})`)
+      .bind(trainingProgrammeCode, ...allHorseIds)
+      .all<{ horse_id: number; level: number; effectiveness: number }>();
+    for (const row of rows.results ?? []) trainingByHorseId.set(row.horse_id, { level: row.level, effectiveness: row.effectiveness });
+  }
+
   interface Scored {
     horseId: number;
     rawScore: number;
@@ -1813,6 +1839,10 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
     finalScore: number;
     careModifierApplied: number;
     ageModifierApplied: number;
+    /** Slice 0027 §5.3: the training level this entry was actually judged with, snapshotted onto
+     * show_entries.training_level_applied - 0 for an ability_test entry (decision 1) and for a
+     * horse with no row in the resolved programme code. */
+    trainingLevelApplied: number;
     breakdown: Record<string, unknown>;
     /** Slice 0025 stage 3 §7.4: set only for an 'ability_test' entry - the true expressed value
      * (before noise/care/age) for the one trait this class measures, banded into the same permanent
@@ -1843,6 +1873,40 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
     const careBreakdown = { modifier: care.modifier, farrier_status: care.farrier.status, wellness_status: care.wellness.status };
     const ageBreakdown = { modifier: age.modifier, phase: age.phase, age_years: age.ageYears };
 
+    // Slice 0027 §2.3/§3.3/§4/§2.5: the single trainingFactor number every scorer's multiplier line
+    // takes. An NPC-owned horse (isNpcByStableId) reads MAX(its own stored level, the track's
+    // npc_level) with effectiveness fixed at 1.0 - no programme row exists to draw a roll from, and
+    // inventing one would hand an NPC field free variance nothing chose (§2.5's own words). A
+    // player-owned horse with no row reads level 0, effectiveness 1.0 - exactly Untrained.
+    let trainingLevel = 0;
+    let trainingLevelFactor = 1.0;
+    let trainingEffectiveness = 1.0;
+    let trainingFactor = 1.0;
+    if (trainingProgrammeCode !== null) {
+      const stored = trainingByHorseId.get(horse.id);
+      const isNpc = isNpcByStableId.get(horse.owner_stable_id) ?? false;
+      if (isNpc) {
+        const track = trackOf(trainingProgrammeCode);
+        trainingLevel = Math.max(stored?.level ?? 0, config.values.training_tracks[track].npc_level);
+        trainingEffectiveness = 1.0;
+      } else {
+        trainingLevel = stored?.level ?? 0;
+        trainingEffectiveness = stored?.effectiveness ?? 1.0;
+      }
+      trainingLevelFactor = trainingFactorFor(trainingProgrammeCode, trainingLevel, config.values.training_tracks);
+      trainingFactor = trainingLevelFactor * trainingEffectiveness;
+    }
+    // §5.3: the block must name the programme_code that was read - a bare "level 2" is meaningless
+    // once two tracks exist, and this is the factor table's only surviving record of what a horse was
+    // actually judged with, since it is a live tunable and never snapshotted onto the class.
+    const trainingBreakdown = {
+      programme_code: trainingProgrammeCode,
+      level: trainingLevel,
+      level_factor: trainingLevelFactor,
+      effectiveness: trainingEffectiveness,
+      factor: trainingFactor,
+    };
+
     if (usesAbilityScoring) {
       // A horse whose breed_id is null, or whose breed has no aptitudes decided, or that is a
       // cross, all land on NEUTRAL_APTITUDE - see aptitudeFor, which owns that rule so this loop
@@ -1858,6 +1922,7 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
         careModifier: care.modifier,
         ageModifier: age.modifier,
         aptitudeModifier: aptitude,
+        trainingFactor,
       });
       // Slice 0025 stage 3 §7.4: the permanent word, banded off the true expressed value for the
       // one trait this class measures - never the noisy/modified finalScore, same discipline
@@ -1878,6 +1943,7 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
         finalScore: result.finalScore,
         careModifierApplied: care.modifier,
         ageModifierApplied: age.modifier,
+        trainingLevelApplied: trainingLevel,
         abilityWord,
         // No target column - there is no target for an ability trait, only a weight and a
         // contribution.
@@ -1901,10 +1967,22 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
           // Slice 0026 §1.4: show_gelding_noise_relief is live, not snapshotted onto the class - this
           // is the only surviving record of what the horse was actually judged with.
           gelding: geldingBreakdown,
+          // Slice 0027 §5.3: always 1.0/1.0 for an ability_test entry (trainingProgrammeCode is null,
+          // decision 1) - a discipline entry carries the real level/effectiveness/factor.
+          training: trainingBreakdown,
         },
       });
     } else {
-      const result = scoreEntry({ expressed, ideal: ideal!, judgeWeights, falloff: cls.ideal_falloff, noise, careModifier: care.modifier, ageModifier: age.modifier });
+      const result = scoreEntry({
+        expressed,
+        ideal: ideal!,
+        judgeWeights,
+        falloff: cls.ideal_falloff,
+        noise,
+        careModifier: care.modifier,
+        ageModifier: age.modifier,
+        trainingFactor,
+      });
       scored.push({
         horseId: horse.id,
         rawScore: result.rawScore,
@@ -1912,6 +1990,7 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
         finalScore: result.finalScore,
         careModifierApplied: care.modifier,
         ageModifierApplied: age.modifier,
+        trainingLevelApplied: trainingLevel,
         // Snake_case to match the documented shape (migrations/0038_show_entries.sql's comment and
         // slice 0008 §5.5) - the score_breakdown blob is read by a render route, not by TypeScript,
         // so it follows this codebase's JSON-column convention rather than result.traits' own
@@ -1931,6 +2010,9 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
           // judges it against that breed's own ideal_vector, so there is no cross-breed comparison
           // for an aptitude to correct. See ScoreAbilityEntryParams.aptitudeModifier's own comment.
           gelding: geldingBreakdown,
+          // Slice 0027 §5.3: the Groundwork factor - both conformation class types read it
+          // (trainingProgrammeCode resolves to 'groundwork' for both).
+          training: trainingBreakdown,
         },
       });
     }
@@ -1981,8 +2063,8 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
       env.DB.prepare(
         `INSERT INTO show_entries (
            id, class_id, horse_id, entered_by_stable_id, is_npc, entered_game_day, trait_snapshot,
-           raw_score, noise_applied, final_score, score_breakdown, placing, scored_game_day, care_modifier_applied, age_modifier_applied
-         ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           raw_score, noise_applied, final_score, score_breakdown, placing, scored_game_day, care_modifier_applied, age_modifier_applied, training_level_applied
+         ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         entryId,
         cls.id,
@@ -1997,7 +2079,8 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
         placing,
         gameDay,
         s.careModifierApplied,
-        s.ageModifierApplied
+        s.ageModifierApplied,
+        s.trainingLevelApplied
       )
     );
   }
@@ -2008,9 +2091,20 @@ async function judgeOneClass(env: Env, cls: ShowClassRow, gameDay: number, confi
     const placing = placingByHorseId.get(entry.horse_id)!;
     statements.push(
       env.DB.prepare(
-        `UPDATE show_entries SET raw_score = ?, noise_applied = ?, final_score = ?, score_breakdown = ?, placing = ?, scored_game_day = ?, care_modifier_applied = ?, age_modifier_applied = ?
+        `UPDATE show_entries SET raw_score = ?, noise_applied = ?, final_score = ?, score_breakdown = ?, placing = ?, scored_game_day = ?, care_modifier_applied = ?, age_modifier_applied = ?, training_level_applied = ?
          WHERE id = ? AND placing IS NULL`
-      ).bind(s.rawScore, s.noise, s.finalScore, JSON.stringify(s.breakdown), placing, gameDay, s.careModifierApplied, s.ageModifierApplied, entry.id)
+      ).bind(
+        s.rawScore,
+        s.noise,
+        s.finalScore,
+        JSON.stringify(s.breakdown),
+        placing,
+        gameDay,
+        s.careModifierApplied,
+        s.ageModifierApplied,
+        s.trainingLevelApplied,
+        entry.id
+      )
     );
   }
 

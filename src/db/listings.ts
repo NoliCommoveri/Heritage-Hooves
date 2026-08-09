@@ -17,6 +17,8 @@ import { nowUtcSeconds } from '../lib/time';
 import { buildLedgerStatements } from './ledger';
 import { buildEventStatement } from './events';
 import { horseDisplayName, type HorseRow } from './horses';
+import { buildNpcTrainingSeedStatements } from './training';
+import type { TrainingTracksConfig } from '../engines/training/factor';
 import { getBreedById } from './breeds';
 import { getKnowledgeForHorse } from './health';
 import { getShowSummary, horseClassRanksMap } from './shows';
@@ -221,6 +223,11 @@ export interface SaleParams {
   sellerAccountId: number | null;
   gameDay: number;
   commissionPercent: number;
+  /** Slice 0027 §3.4: "buying out of an NPC stable writes real rows" - pass this whenever the seller
+   * is an NPC stable (stables.is_npc = 1), so the buyer's horse doesn't silently get worse the
+   * instant it changes hands (an NPC's judged level is derived from ownership, §4, and never written
+   * to a row). Undefined (the default, every ordinary player-to-player sale) writes nothing. */
+  npcTrainingSeed?: { trainingTracks: TrainingTracksConfig; disciplineCodes: string[] };
 }
 
 export type SaleResult = { ok: true } | { ok: false; error: 'gone' };
@@ -388,6 +395,12 @@ export function buildSaleStatements(env: Env, params: SaleStatementParams): D1Pr
       subjectHorseId: listing.horse_id,
       payload: { horse_name: params.horseName, price, buyer_stable_name: params.buyerStableName },
     }),
+    // Slice 0027 §3.4: only when the seller is an NPC stable - see SaleParams.npcTrainingSeed's own
+    // comment and buildNpcTrainingSeedStatements (src/db/training.ts) for the MAX-in-both-directions
+    // reasoning.
+    ...(params.npcTrainingSeed
+      ? buildNpcTrainingSeedStatements(env, listing.horse_id, params.npcTrainingSeed.trainingTracks, params.npcTrainingSeed.disciplineCodes)
+      : []),
   ];
 }
 
