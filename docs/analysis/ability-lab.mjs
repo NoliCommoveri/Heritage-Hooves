@@ -5,6 +5,13 @@
 // 2026-08-08: does breed finally separate, are the breed bounds real, and do foals reliably come
 // out at or above their parents.
 //
+// The ratchet implemented here is the ADDENDUM's rule ("Addendum to Slice 0029 - the ratchet's
+// allele-selection rule", 2026-08-08, which supersedes the parent slice's original §2.5 wording and
+// resolves §9.3's ability_ratchet_rungs): the worst of a trait's four alleles always moves
+// `worstRungs` toward the ceiling, plus `randomDraws` independent with-replacement draws among the
+// OTHER three (including best), each worth one more rung. This matches src/engines/ability/gene.ts's
+// ratchetFourAlleles, built the same day the addendum landed.
+//
 // ===========================================================================================
 //  THIS IS NOT THE GAME. It is a simulation of a system that has not been built.
 //  Same standing rules as breeding-lab.mjs / population-sim.mjs / stable-timeline.mjs: analysis
@@ -31,7 +38,8 @@
 //   all        Run everything at the defaults.
 //
 // FLAGS
-//   --ratchet <rungs>   ability_ratchet_rungs. Default 2 (slice 0029 §9.3, undecided).
+//   --worst-rungs <n>   ability_ratchet_worst_rungs. Default 1 (addendum §3).
+//   --random-draws <n>  ability_ratchet_random_draws. Default 2 (addendum §3).
 //   --noise <sd>        ability_noise_sd for the PROPOSED engine. Default 1 (§3).
 //   --seed <n>          Base seed. Default 20260808.
 
@@ -64,7 +72,8 @@ const BIAS_CHANCE_MIN = 0.15, BIAS_CHANCE_MAX = 0.85;           // identity.ts
 // --- proposed engine — slice 0029 §2 -------------------------------------------------------
 const PROPOSED_NOISE_SD_DEFAULT = 1;      // §3, down from 6
 const ABILITY_MODIFIER_STEP = 0.1;        // §2.3, the demoted 20-bit tie-breaker (+/-1.0)
-const RATCHET_RUNGS_DEFAULT = 2;          // §9.3, undecided
+const RATCHET_WORST_RUNGS_DEFAULT = 1;    // addendum §3, ability_ratchet_worst_rungs, migration 0191
+const RATCHET_RANDOM_DRAWS_DEFAULT = 2;   // addendum §3, ability_ratchet_random_draws, migration 0191
 const RATCHET_ELIGIBLE_COUNT = 3;         // §2.5, operator decision 2026-08-08
 
 // slice 0029 §2.4 — four bucket indices per trait, five specs per band, shuffled across traits.
@@ -255,26 +264,37 @@ function proposedExpressed(horse, trait, noiseSd, seedRng) {
   return Math.min(win.ceiling, Math.max(win.floor, Math.round(raw + modifier + noise)));
 }
 
-/** §2.5 — move the WORST of the four alleles `rungs` closer to the ceiling. Never overshoots.
- *  Which allele moves makes no difference to THIS horse (any move is worth RUNG_STEP/4 = 1 point);
- *  it matters for what the horse passes on, which is the point. */
-function ratchetTrait(alleles, breedCode, trait, rungs) {
+/** Addendum §2 — the worst of the four alleles ALWAYS moves `worstRungs` toward the ceiling; then
+ *  `randomDraws` independent, with-replacement draws land on one of the OTHER three (including
+ *  best), each worth one more rung — the same allele can be drawn twice, concentrating that
+ *  generation's improvement on one locus rather than spreading it. Never overshoots the ceiling.
+ *  Ties for worst are broken by the same seeded rng. Which allele moves makes no difference to THIS
+ *  horse's own expressed value (any move is worth RUNG_STEP/4 = 1 point); it matters for what the
+ *  horse passes on, which is the point (§2.5's own reasoning, unchanged by the addendum). */
+function ratchetTrait(alleles, breedCode, trait, worstRungs, randomDraws, rng) {
   const win = windowFor(breedCode, trait);
   const a = [...alleles[trait]];
-  if (a[0] >= win.ceilingRung) return false;
-  a[0] = Math.min(win.ceilingRung, a[0] + rungs);
-  alleles[trait] = a.sort((x, y) => x - y);
+  const moves = [0, 0, 0, 0];
+  const minVal = Math.min(...a);
+  const worstIndices = [0, 1, 2, 3].filter((i) => a[i] === minVal);
+  const worstIdx = worstIndices[rng.int(worstIndices.length)];
+  moves[worstIdx] += worstRungs;
+  const others = [0, 1, 2, 3].filter((i) => i !== worstIdx);
+  for (let d = 0; d < randomDraws; d++) {
+    moves[others[rng.int(others.length)]] += 1;
+  }
+  alleles[trait] = a.map((r, i) => Math.min(win.ceilingRung, r + moves[i])).sort((x, y) => x - y);
   return true;
 }
 
-function applyRatchet(alleles, breedCode, care, rungs, rng) {
+function applyRatchet(alleles, breedCode, care, worstRungs, randomDraws, rng) {
   const eligible = ratchetEligibleTraits(breedCode);
   if (care) {
-    for (const t of eligible) ratchetTrait(alleles, breedCode, t, rungs);
+    for (const t of eligible) ratchetTrait(alleles, breedCode, t, worstRungs, randomDraws, rng);
     return eligible;
   }
   const t = eligible[rng.int(eligible.length)];   // operator decision: random, not chosen
-  ratchetTrait(alleles, breedCode, t, rungs);
+  ratchetTrait(alleles, breedCode, t, worstRungs, randomDraws, rng);
   return [t];
 }
 
@@ -507,7 +527,7 @@ function cmdFoals(opts) {
           void foalOnes;
         } else {
           const alleles = inheritAbility(sire, dam, rng);
-          applyRatchet(alleles, code, care, opts.ratchet, rng);
+          applyRatchet(alleles, code, care, opts.worstRungs, opts.randomDraws, rng);
           const poly = {}; for (const t of ABILITY_TRAITS) poly[t] = 10;
           foalV = proposedExpressed({ breed: code, alleles, poly }, trait, opts.noise, rng);
         }
@@ -574,7 +594,7 @@ function cmdProgramme(opts) {
             h = { breed: code, poly };
           } else {
             const alleles = inheritAbility(sire, dam, rng);
-            applyRatchet(alleles, code, opts.care, opts.ratchet, rng);
+            applyRatchet(alleles, code, opts.care, opts.worstRungs, opts.randomDraws, rng);
             const poly = {}; for (const t of ABILITY_TRAITS) poly[t] = 10;
             h = { breed: code, alleles, poly };
           }
@@ -624,13 +644,14 @@ const opts = {
   foals: Number(flags.foals ?? 4),
   band: flags.band ?? 'mid',
   care: flags.care === true || flags.care === 'true',
-  ratchet: Number(flags.ratchet ?? RATCHET_RUNGS_DEFAULT),
+  worstRungs: Number(flags['worst-rungs'] ?? RATCHET_WORST_RUNGS_DEFAULT),
+  randomDraws: Number(flags['random-draws'] ?? RATCHET_RANDOM_DRAWS_DEFAULT),
   noise: Number(flags.noise ?? PROPOSED_NOISE_SD_DEFAULT),
   seed: Number(flags.seed ?? 20260808),
   engines: engineFlag === 'both' ? ['today', 'proposed'] : [engineFlag],
 };
 
-console.log(`ability-lab — ratchet=${opts.ratchet} rungs, proposed noise sd=${opts.noise}, seed=${opts.seed}`);
+console.log(`ability-lab — ratchet: worst +${opts.worstRungs} rung(s) always, +${opts.randomDraws} random draw(s), proposed noise sd=${opts.noise}, seed=${opts.seed}`);
 console.log('NOT THE GAME. A simulation of docs/slices/0029-ability-genetics.md.');
 
 switch (cmd) {

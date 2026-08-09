@@ -8,8 +8,7 @@ import type { Config } from '../lib/config-cache';
 import { nowUtcSeconds } from '../lib/time';
 import { randomSeed, deriveSeed, makeRng, type Rng } from '../lib/rng';
 import { getBreedsInPlay } from './breeds';
-import { getSpecializableAbilityTraits } from './disciplines';
-import { parseAbilityBias } from '../engines/breeds/identity';
+import { parseAbilityRanges } from '../engines/breeds/abilityRange';
 import type { StableRow } from './stables';
 import { getHorse, buildFoundingHorseInsertStatements } from './horses';
 import { getEnabledConditions, getLethalTriggers, buildKnowledgePurchaseStatements, buildLocusKnowledgePurchaseStatements, type ConditionRow } from './health';
@@ -24,7 +23,6 @@ import { applyConsignmentInjection } from '../engines/founding/injection';
 import type { Genotype } from '../engines/genetics/genotype';
 import { LOCI } from '../engines/genetics/loci';
 import { parseIdealVector } from '../engines/showing/score';
-import type { TraitCode } from '../engines/genetics/polygenic';
 
 /** The dealer's own stables.prefix (migrations/0097) - a magic string kept to one place. Consigned
  * horses never carry this prefix themselves; see buildFoundingHorseInsertStatements' breederPrefix
@@ -211,11 +209,10 @@ async function mintConsignmentCandidate(
    * cycle, so a small consignment_horses_per_breed still covers every trait within one breed rather
    * than picking up wherever the previous breed's global index left off. */
   roundRobinIndex: number,
-  breed: { id: number; code: string; founding_allele_pool: string; ideal_vector: string | null; ability_bias: string | null },
+  breed: { id: number; code: string; founding_allele_pool: string; ideal_vector: string | null; ability_ranges: string | null },
   workingInjections: ConsignmentInjectionRow[],
   appliedThisBatch: Map<number, number>,
   lethalTriggers: LethalTrigger[],
-  eligibleAbilityTraits: TraitCode[],
   cfg: Config['values']
 ): Promise<MintedCandidate> {
   const candidateSeed = deriveSeed(batchSeed, `candidate_${String(index)}`);
@@ -242,11 +239,11 @@ async function mintConsignmentCandidate(
     seed: candidateSeed,
     lethalTriggers,
     breedIdealVector: breed.ideal_vector ? parseIdealVector(breed.ideal_vector) : null,
-    eligibleAbilityTraits,
-    abilitySpecialistPotential: cfg.founding_ability_specialist_potential,
-    // Migration 0141: the dealer's stock leans the way its breed does, exactly like founding stock
-    // - a consigned Warmblood is no more likely to outrun a Quarter Horse than a bred one is.
-    abilityBias: parseAbilityBias(breed.ability_bias),
+    // Slice 0029 §2.4/§2.8: the dealer's stock is bound the same window its breed is, exactly like
+    // founding stock - a consigned Warmblood can never outrun a Quarter Horse any more than a bred
+    // one can.
+    breedAbilityRanges: parseAbilityRanges(breed.ability_ranges),
+    abilityPairSpecs: bandConfig.ability_specs,
   });
 
   let genotype = generated.genotype;
@@ -303,7 +300,6 @@ async function mintConsignmentBatch(
     ? queuedInjections.filter((i) => i.eligible_from_game_day === null || i.eligible_from_game_day <= gameDay)
     : queuedInjections;
   const appliedThisBatch = new Map<number, number>(); // injection id -> last horse id it touched
-  const eligibleAbilityTraits = await getSpecializableAbilityTraits(env);
 
   const batchSeed = randomSeed();
   const horsesPerBreed = cfg.consignment_horses_per_breed;
@@ -321,7 +317,6 @@ async function mintConsignmentBatch(
         workingInjections,
         appliedThisBatch,
         lethalTriggers,
-        eligibleAbilityTraits,
         cfg
       );
 

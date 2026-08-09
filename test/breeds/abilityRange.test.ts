@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseAbilityRanges, ratchetEligibleTraits, windowFor, type AbilityRanges } from '../../src/engines/breeds/abilityRange';
+import { parseAbilityRanges, ratchetEligibleTraits, windowFor, validateAbilityRangesJson, type AbilityRanges } from '../../src/engines/breeds/abilityRange';
 import { ABILITY_TRAITS } from '../../src/engines/conformation/traits';
 import { TYPE_GENE_RUNG_BASE, TYPE_GENE_RUNG_STEP } from '../../src/engines/genetics/loci';
 
@@ -125,5 +125,45 @@ describe('ratchetEligibleTraits (§2.5, §7 test 2)', () => {
     expect(ratchetEligibleTraits(byCode.get('PF')!)).toEqual(['agility', 'trainability', 'speed']);
     expect(ratchetEligibleTraits(byCode.get('IC')!)).toEqual(['stamina', 'agility', 'trainability']);
     expect(ratchetEligibleTraits(byCode.get('NOK')!)).toEqual(['stamina', 'agility', 'speed']);
+  });
+});
+
+describe('validateAbilityRangesJson (/admin/breeds\' editor, §5 step 9)', () => {
+  it('accepts every seeded breed\'s own JSON unchanged', () => {
+    for (const { code, json } of (() => {
+      const out: { code: string; json: string }[] = [];
+      const re = /ability_ranges = '([^']+)' WHERE code = '([A-Z]+)';/g;
+      let match;
+      while ((match = re.exec(SEED_SQL)) !== null) out.push({ code: match[2], json: match[1] });
+      return out;
+    })()) {
+      const result = validateAbilityRangesJson(json);
+      expect(result.ok, `${code}: ${result.ok ? '' : result.error}`).toBe(true);
+    }
+  });
+
+  it('rejects malformed JSON', () => {
+    const result = validateAbilityRangesJson('{not json');
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects a floor/ceiling off the rung ladder', () => {
+    const result = validateAbilityRangesJson(JSON.stringify({ v: 1, traits: { speed: { floor: 31, ceiling: 70 } } }));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('speed');
+  });
+
+  it('rejects floor >= ceiling', () => {
+    const result = validateAbilityRangesJson(JSON.stringify({ v: 1, traits: { speed: { floor: 70, ceiling: 70 } } }));
+    expect(result.ok).toBe(false);
+  });
+
+  it('accepts a partial window (some traits named, not all) and parses only what was named', () => {
+    const result = validateAbilityRangesJson(JSON.stringify({ v: 1, traits: { speed: { floor: 30, ceiling: 70 } } }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(windowFor(result.ranges, 'speed')).toEqual({ floor: 30, ceiling: 70 });
+      expect(windowFor(result.ranges, 'stamina')).toBeNull();
+    }
   });
 });

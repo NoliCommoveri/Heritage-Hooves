@@ -26,6 +26,7 @@ import { CONFORMATION_LABEL_TEXT, type ConformationLabel } from '../engines/conf
 import type { TraitCode } from '../engines/genetics/polygenic';
 import type { MareIneligibility } from '../engines/breeding/eligibility';
 import type { ClassRank } from '../engines/showing/eligibility';
+import type { AbilityWindow } from '../engines/breeds/abilityRange';
 
 export const displayNameFor = horseDisplayName;
 
@@ -952,6 +953,10 @@ export interface AbilityDisplayRow {
   code: TraitCode;
   name: string;
   label: ConformationLabel;
+  /** Slice 0029 §9.2: this horse's own registry breed's floor/ceiling window for this trait, or
+   * null for a breed with no window decided (still generates, not judged). A fact about the breed,
+   * never about this horse's own genotype - reveals nothing an ability test hasn't already paid for. */
+  range: AbilityWindow | null;
 }
 
 /**
@@ -962,8 +967,14 @@ export interface AbilityDisplayRow {
  * horse has actually placed in that trait's own ability_test class at least once; the word itself
  * never moves again after that until a later test overwrites it (src/db/abilityTests.ts's own
  * comment on why the upsert is deliberate).
+ *
+ * Slice 0029 §9.2 (recommended by the parent slice, built this session): a muted line under each
+ * trait naming the breed's own range - "Acceptable" reads as mediocre on its own, but a Quarter
+ * Horse whose stamina window tops out at 58 can never read anything better, and a bare word does
+ * not say that. `breedName` is null for a cross or a breed with no window; either way the range
+ * line is simply omitted for that row rather than guessed at.
  */
-function abilityCard(rows: AbilityDisplayRow[], name: string): SafeHtml {
+function abilityCard(rows: AbilityDisplayRow[], name: string, breedName: string | null): SafeHtml {
   return html`
     <div class="card">
       <h2>Ability</h2>
@@ -971,7 +982,11 @@ function abilityCard(rows: AbilityDisplayRow[], name: string): SafeHtml {
       <table>
         <thead><tr><th>Trait</th><th>Result</th></tr></thead>
         <tbody>
-          ${rows.map((r) => html`<tr><td>${r.name}</td><td class="conformation-label-${r.label}">${CONFORMATION_LABEL_TEXT[r.label]}</td></tr>`)}
+          ${rows.map(
+            (r) => html`<tr><td>${r.name}</td><td class="conformation-label-${r.label}">${CONFORMATION_LABEL_TEXT[r.label]}${
+              r.range && breedName ? html`<br><span class="muted">${breedName} range ${String(r.range.floor)}-${String(r.range.ceiling)}</span>` : raw('')
+            }</td></tr>`
+          )}
         </tbody>
       </table>
     </div>`;
@@ -1705,7 +1720,7 @@ export function renderHorsePage(params: {
         breedName: params.breed?.name ?? null,
         evaluation: params.evaluation,
       }),
-      abilityCard(params.abilityRows, displayNameFor(h)),
+      abilityCard(params.abilityRows, displayNameFor(h), params.breed?.name ?? null),
       colourCard({ rows: params.colour, visibleColour: params.visibleColour, patternWords: params.patternWords, canTest: params.canManage, horseId: h.id }),
       pedigreeCard,
       genotypeBlock,
@@ -2404,10 +2419,12 @@ export function renderAdminHorseNewPage(params: {
     gait: 'Gait',
     disease: 'Disease',
     type_gene: 'Conformation type',
+    ability_gene: 'Ability',
   };
   // Slice 0028 §2.1 added the 'type_gene' category - without its own entry here groupKeyFor's
-  // "unknown category" fallback silently filed NL/SA/BL/HS/HP under Patterns.
-  const ADMIN_LOCUS_GROUP_ORDER = ['base', 'dilution', 'pattern', 'gait', 'type_gene', 'disease'] as const;
+  // "unknown category" fallback silently filed NL/SA/BL/HS/HP under Patterns. Slice 0029 §2.3 added
+  // 'ability_gene' (ST1..AG2, migration 0189) - same fix needed or the same bug recurs for these ten.
+  const ADMIN_LOCUS_GROUP_ORDER = ['base', 'dilution', 'pattern', 'gait', 'type_gene', 'ability_gene', 'disease'] as const;
   const groupKeyFor = (code: string): (typeof ADMIN_LOCUS_GROUP_ORDER)[number] => {
     const category = params.loci.find((l) => l.code === code)?.category ?? 'pattern';
     if (category === 'modifier') return 'pattern';

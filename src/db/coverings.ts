@@ -17,8 +17,16 @@ import { coefficientOfInbreeding } from '../engines/genetics/pedigree';
 import { foalComposition } from '../engines/genetics/composition';
 import { fertilityPotential, conceptionChance, type ConceptionBreakdown } from '../engines/breeding/fertility';
 import { rollTwins } from '../engines/breeding/twins';
-import { CONFORMATION_TRAITS } from '../engines/conformation/traits';
+import { CONFORMATION_TRAITS, ABILITY_TRAITS } from '../engines/conformation/traits';
 import { TYPE_LOCUS_CODE, applyBaselineRatchet, applyCareRatchet, type TypeGenePairs } from '../engines/conformation/typeGene';
+import {
+  ABILITY_LOCUS_CODES,
+  applyAbilityBaselineRatchet,
+  applyAbilityCareRatchet,
+  type AbilityLociPairs,
+  type AbilityRatchetConfig,
+} from '../engines/ability/gene';
+import { parseAbilityRanges, type AbilityRanges } from '../engines/breeds/abilityRange';
 import { parseIdealVector, type IdealVector } from '../engines/showing/score';
 import { buildEventStatement } from './events';
 
@@ -193,6 +201,32 @@ function applyPrenatalRatchet(genotype: Genotype, ideal: IdealVector | null, car
   }
 }
 
+/**
+ * Slice 0029 §2.5, the ratchet addendum: the ability counterpart of applyPrenatalRatchet above,
+ * applied to the same freshly-combined foal genotype right after it, from its own seeded rng (never
+ * the same draw - two independent streams derived off the foal's own rng seed, see the caller).
+ * `ranges` is the foal's own breed's ability_ranges ({} for a cross or a breed with none), in which
+ * case ratchetEligibleTraits reads no eligible traits and both ratchet functions do nothing -
+ * "still generates, not judged", the same fallback the conformation ratchet above follows.
+ */
+function applyAbilityPrenatalRatchet(genotype: Genotype, ranges: AbilityRanges, careBought: boolean, cfg: AbilityRatchetConfig, rng: Rng): void {
+  const pairs: AbilityLociPairs = {};
+  for (const trait of ABILITY_TRAITS) {
+    if (!ranges[trait]) continue;
+    const [locus1Code, locus2Code] = ABILITY_LOCUS_CODES[trait];
+    pairs[trait] = { locus1: genotype.mendelian[locus1Code], locus2: genotype.mendelian[locus2Code] };
+  }
+  if (careBought) applyAbilityCareRatchet(pairs, ranges, cfg, rng);
+  else applyAbilityBaselineRatchet(pairs, ranges, cfg, rng);
+  for (const trait of ABILITY_TRAITS) {
+    const pair = pairs[trait];
+    if (!pair) continue;
+    const [locus1Code, locus2Code] = ABILITY_LOCUS_CODES[trait];
+    genotype.mendelian[locus1Code] = sortAllelePair(locus1Code, pair.locus1[0], pair.locus1[1]);
+    genotype.mendelian[locus2Code] = sortAllelePair(locus2Code, pair.locus2[0], pair.locus2[1]);
+  }
+}
+
 async function resolveOneCovering(
   env: Env,
   covering: CoveringRow,
@@ -284,6 +318,11 @@ async function resolveOneCovering(
   ).breedId;
   const foalBreed = foalBreedId !== null ? await getBreedById(env, foalBreedId) : undefined;
   const foalIdeal = foalBreed?.ideal_vector ? parseIdealVector(foalBreed.ideal_vector) : null;
+  const foalAbilityRanges = parseAbilityRanges(foalBreed?.ability_ranges ?? null);
+  const abilityRatchetConfig: AbilityRatchetConfig = {
+    worstRungs: config.values.ability_ratchet_worst_rungs,
+    randomDraws: config.values.ability_ratchet_random_draws,
+  };
 
   // One batch: the covering's status flip and every pregnancy it produces land together, or not at
   // all. Without this, a crash between the two would either strand a conceived covering with no
@@ -305,6 +344,15 @@ async function resolveOneCovering(
     // §2.7: care was committed on the covering, before any foal existed - both twins from a covering
     // that bought it get the upgraded ratchet, since the purchase was never split per foal.
     applyPrenatalRatchet(genotype, foalIdeal, covering.prenatal_care === 1, makeRng(deriveSeed(foalRngSeed, 'prenatal_ratchet')));
+    // Slice 0029 §2.5: the ability ratchet, from its own stream - independent of the conformation
+    // ratchet's draw above, same "care replaces baseline rather than stacking" rule.
+    applyAbilityPrenatalRatchet(
+      genotype,
+      foalAbilityRanges,
+      covering.prenatal_care === 1,
+      abilityRatchetConfig,
+      makeRng(deriveSeed(foalRngSeed, 'ability_prenatal_ratchet'))
+    );
     const pregnancyInsert = buildPregnancyInsertStatement(env, {
       coveringId: covering.id,
       damId: mare.id,

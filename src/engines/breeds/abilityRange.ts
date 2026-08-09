@@ -8,6 +8,7 @@
 
 import { ABILITY_TRAITS } from '../conformation/traits';
 import type { TraitCode } from '../genetics/polygenic';
+import { TYPE_GENE_RUNG_BASE, TYPE_GENE_RUNG_STEP } from '../genetics/loci';
 
 export interface AbilityWindow {
   floor: number;
@@ -69,4 +70,41 @@ export function ratchetEligibleTraits(ranges: AbilityRanges): TraitCode[] {
     return ABILITY_TRAITS.indexOf(a) - ABILITY_TRAITS.indexOf(b);
   });
   return sorted.slice(0, 3);
+}
+
+/**
+ * /admin/breeds' ability_ranges editor (§9, "no admin editor... not yet built") is a raw JSON
+ * textarea, the CLAUDE.md §13 "a JSON blob edited directly is sufficient" precedent - there is no
+ * form-field editor for breeds.ideal_vector either. This is that textarea's server-side check
+ * before the operator's edit is allowed to reach the database: well-formed JSON, every named
+ * trait's floor and ceiling on the rung ladder (§2.2, value ≡ TYPE_GENE_RUNG_BASE mod
+ * TYPE_GENE_RUNG_STEP), and floor strictly less than ceiling. Returns the parsed windows so the
+ * caller does not have to parse twice.
+ */
+export function validateAbilityRangesJson(json: string): { ok: true; ranges: AbilityRanges } | { ok: false; error: string } {
+  let parsed: StoredAbilityRanges;
+  try {
+    parsed = JSON.parse(json) as StoredAbilityRanges;
+  } catch {
+    return { ok: false, error: 'not valid JSON' };
+  }
+  if (typeof parsed !== 'object' || parsed === null || typeof parsed.traits !== 'object' || parsed.traits === null) {
+    return { ok: false, error: 'must be an object with a "traits" object' };
+  }
+  const ranges: AbilityRanges = {};
+  for (const trait of ABILITY_TRAITS) {
+    const w = parsed.traits[trait];
+    if (w === undefined) continue;
+    if (typeof w.floor !== 'number' || typeof w.ceiling !== 'number') {
+      return { ok: false, error: `${trait}: floor and ceiling must both be numbers` };
+    }
+    if ((w.floor - TYPE_GENE_RUNG_BASE) % TYPE_GENE_RUNG_STEP !== 0 || (w.ceiling - TYPE_GENE_RUNG_BASE) % TYPE_GENE_RUNG_STEP !== 0) {
+      return { ok: false, error: `${trait}: floor and ceiling must both sit on the rung ladder (2, 6, 10, ... 98)` };
+    }
+    if (w.floor >= w.ceiling) {
+      return { ok: false, error: `${trait}: floor must be strictly less than ceiling` };
+    }
+    ranges[trait] = { floor: w.floor, ceiling: w.ceiling };
+  }
+  return { ok: true, ranges };
 }

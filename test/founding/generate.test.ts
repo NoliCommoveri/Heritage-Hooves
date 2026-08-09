@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { MIGRATIONS } from '../../src/db/migrations';
 import { parseAllelePool } from '../../src/engines/founding/pool';
 import { generateCandidate } from '../../src/engines/founding/generate';
-import { TRAITS, type TraitCode } from '../../src/engines/genetics/polygenic';
+import { TRAITS } from '../../src/engines/genetics/polygenic';
 import { ROBUSTNESS_TRAITS, CONFORMATION_TRAITS, ABILITY_TRAITS } from '../../src/engines/conformation/traits';
 import { parseIdealVector, type IdealVector } from '../../src/engines/showing/score';
 import { TYPE_LOCUS_CODE, nearestRung, rungValue } from '../../src/engines/conformation/typeGene';
+import { ABILITY_LOCUS_CODES } from '../../src/engines/ability/gene';
+import { parseAbilityRanges, ratchetEligibleTraits, type AbilityRanges } from '../../src/engines/breeds/abilityRange';
 
 /**
  * Pulls one breed's founding_allele_pool JSON straight out of migration SQL, so these tests
@@ -53,14 +55,20 @@ function qhIdealVector(): IdealVector {
 }
 const QH_IDEAL = qhIdealVector();
 
-/** Slice 0019 §4.2: the real ability_weights this codebase ships for Barrel Racing, filtered the
- * same way getSpecializableAbilityTraits does (src/db/disciplines.ts) - a nonzero weight, not a
- * "meaningful" one, so stamina (0.2) is in and only jump_scope (0.0) is out. Kept in ABILITY_TRAITS'
- * own order like the real helper, not migration JSON order. */
-const BARRELS_ABILITY_WEIGHTS: Record<string, number> = { speed: 1.4, stamina: 0.2, jump_scope: 0, trainability: 0.8, agility: 1.5 };
-const BARRELS_ELIGIBLE_ABILITY_TRAITS: TraitCode[] = (['stamina', 'jump_scope', 'speed', 'trainability', 'agility'] as TraitCode[]).filter(
-  (t) => (BARRELS_ABILITY_WEIGHTS[t] ?? 0) > 0
-);
+/** Slice 0029 §2.2/§2.6: the Quarter Horse's real ability_ranges, pulled from its own migration the
+ * same way qhIdealVector pulls the conformation one - exercises the window this codebase actually
+ * ships. Migration 0188's own comment names its ratchet-eligible top three as speed/trainability/
+ * agility. */
+function qhAbilityRanges(): AbilityRanges {
+  const migrationName = '0188_seed_breed_ability_ranges.sql';
+  const migration = MIGRATIONS.find((m) => m.name === migrationName);
+  if (!migration) throw new Error(`migration ${migrationName} not found`);
+  const match = migration.sql.match(/ability_ranges = '([^']+)' WHERE code = 'QH';/);
+  if (!match) throw new Error(`QH ability_ranges not found in ${migrationName}`);
+  return parseAbilityRanges(match[1]);
+}
+const QH_ABILITY_RANGES = qhAbilityRanges();
+const QH_ABILITY_ELIGIBLE = ratchetEligibleTraits(QH_ABILITY_RANGES);
 
 /** Slice 0014 §6.3's golden bit strings for seed 777777, QH_POOL, abilityOneChance 0.5,
  * robustnessOneChance 0.5 - captured once, unrecoverable after the fact (see the describe block
@@ -251,12 +259,13 @@ describe('generateCandidate - appending robustness traits changed no earlier dra
   });
 });
 
-// Slice 0019 §10: the regression test that catches §7's failure mode directly - a specialist
-// overwrite must never perturb the pool_polygenic loop's draws for any OTHER trait. Reuses seed
-// 777777's own golden bit strings (slice 0014 §6.3) as the fixed point: whichever trait Part A/B
-// pick, every trait that is NOT the chosen specialist must still read exactly the golden bits.
-describe('generateCandidate - specialists do not move any other trait (slice 0019 §7/§10)', () => {
-  it('every non-specialist trait keeps its golden bits with both Part A and Part B active', () => {
+// Slice 0019 §10, updated for slice 0029: neither specialist writes to the polygenic block any
+// more - the conformation specialist upgrades a Mendelian type-gene allele (typeGene.ts's
+// applySpecialistUpgrade) and the ability specialist upgrades a Mendelian ability-gene allele
+// (ability/gene.ts's applyAbilitySpecialistUpgrade), so seed 777777's golden bit strings (slice
+// 0014 §6.3) must hold for EVERY trait, with no carve-out, regardless of which specialists fire.
+describe('generateCandidate - specialists never touch the polygenic block (slice 0019 §7/§10, slice 0029 §2.6)', () => {
+  it('every trait keeps its golden bits with both the conformation and ability specialist active', () => {
     const { genotype, specialistTraits } = generateCandidate({
       pool: QH_POOL,
       abilityOneChance: 0.5,
@@ -265,18 +274,16 @@ describe('generateCandidate - specialists do not move any other trait (slice 001
       ageMaxGameDays: 2880,
       seed: 777777,
       breedIdealVector: QH_IDEAL,
-      eligibleAbilityTraits: BARRELS_ELIGIBLE_ABILITY_TRAITS,
-      abilitySpecialistPotential: 15,
+      breedAbilityRanges: QH_ABILITY_RANGES,
     });
     expect(specialistTraits.conformation).not.toBeNull();
     expect(specialistTraits.ability).not.toBeNull();
     for (const [trait, bits] of Object.entries(GOLDEN_BITS_777777)) {
-      if (trait === specialistTraits.conformation || trait === specialistTraits.ability) continue;
       expect(genotype.polygenic[trait], trait).toBe(bits);
     }
   });
 
-  it('a candidate with neither breedIdealVector nor eligibleAbilityTraits reproduces the golden bits exactly, unchanged', () => {
+  it('a candidate with neither breedIdealVector nor breedAbilityRanges reproduces the golden bits exactly, unchanged', () => {
     const { genotype, specialistTraits } = generateCandidate({
       pool: QH_POOL,
       abilityOneChance: 0.5,
@@ -366,8 +373,8 @@ describe('generateCandidate - Part A conformation specialist (slice 0019 §3)', 
   });
 });
 
-describe('generateCandidate - Part B ability specialist (slice 0019 §4)', () => {
-  it('is deterministic: same seed picks the same trait and the same bits', () => {
+describe('generateCandidate - the ability specialist (slice 0029 §2.4/§2.6)', () => {
+  it('is deterministic: same seed and roundRobinIndex pick the same trait and the same upgrade', () => {
     const params = {
       pool: QH_POOL,
       abilityOneChance: 0.5,
@@ -375,8 +382,7 @@ describe('generateCandidate - Part B ability specialist (slice 0019 §4)', () =>
       ageMinGameDays: 1000,
       ageMaxGameDays: 1000,
       seed: 42,
-      eligibleAbilityTraits: BARRELS_ELIGIBLE_ABILITY_TRAITS,
-      abilitySpecialistPotential: 15,
+      breedAbilityRanges: QH_ABILITY_RANGES,
     };
     const a = generateCandidate(params);
     const b = generateCandidate(params);
@@ -384,25 +390,47 @@ describe('generateCandidate - Part B ability specialist (slice 0019 §4)', () =>
     expect(a.specialistTraits.ability).not.toBeNull();
   });
 
-  it("lands the specialist trait's potential within 1 allele of the configured target", () => {
-    for (let seed = 0; seed < 500; seed++) {
-      const { genotype, specialistTraits } = generateCandidate({
+  it("round-robins across the breed's own top-three ratchet-eligible traits, in ratchetEligibleTraits order - never stamina or jump_scope for the Quarter Horse", () => {
+    expect(QH_ABILITY_ELIGIBLE).toEqual(['speed', 'agility', 'trainability']);
+    for (let i = 0; i < 9; i++) {
+      const { specialistTraits } = generateCandidate({
         pool: QH_POOL,
         abilityOneChance: 0.5,
         robustnessOneChance: 0.5,
         ageMinGameDays: 1000,
         ageMaxGameDays: 1000,
-        seed,
-        eligibleAbilityTraits: BARRELS_ELIGIBLE_ABILITY_TRAITS,
-        abilitySpecialistPotential: 15,
+        seed: 1,
+        roundRobinIndex: i,
+        breedAbilityRanges: QH_ABILITY_RANGES,
       });
-      const trait = specialistTraits.ability!;
-      const actualPotential = [...genotype.polygenic[trait]].filter((c) => c === '1').length;
-      expect(Math.abs(actualPotential - 15), trait).toBeLessThanOrEqual(1);
+      expect(specialistTraits.ability).toBe(QH_ABILITY_ELIGIBLE[i % QH_ABILITY_ELIGIBLE.length]);
     }
   });
 
-  it('an empty eligible list (no enabled discipline weights any ability trait) skips Part B entirely', () => {
+  it('lands the specialist allele exactly on the breed ceiling, for every ratchet-eligible trait', () => {
+    for (const trait of QH_ABILITY_ELIGIBLE) {
+      const index = QH_ABILITY_ELIGIBLE.indexOf(trait);
+      const ceiling = QH_ABILITY_RANGES[trait]!.ceiling;
+      const [locus1Code, locus2Code] = ABILITY_LOCUS_CODES[trait];
+      for (let seed = 0; seed < 30; seed++) {
+        const { genotype, specialistTraits } = generateCandidate({
+          pool: QH_POOL,
+          abilityOneChance: 0.5,
+          robustnessOneChance: 0.5,
+          ageMinGameDays: 1000,
+          ageMaxGameDays: 1000,
+          seed,
+          roundRobinIndex: index,
+          breedAbilityRanges: QH_ABILITY_RANGES,
+        });
+        expect(specialistTraits.ability).toBe(trait);
+        const values = [...genotype.mendelian[locus1Code], ...genotype.mendelian[locus2Code]].map(Number);
+        expect(Math.max(...values)).toBe(ceiling);
+      }
+    }
+  });
+
+  it('a breed with no ability_ranges skips the specialist entirely - the common path for a breed still undecided', () => {
     const withEmpty = generateCandidate({
       pool: QH_POOL,
       abilityOneChance: 0.5,
@@ -410,8 +438,7 @@ describe('generateCandidate - Part B ability specialist (slice 0019 §4)', () =>
       ageMinGameDays: 1000,
       ageMaxGameDays: 1000,
       seed: 999,
-      eligibleAbilityTraits: [],
-      abilitySpecialistPotential: 15,
+      breedAbilityRanges: {},
     });
     const withUndefined = generateCandidate({
       pool: QH_POOL,
@@ -423,37 +450,5 @@ describe('generateCandidate - Part B ability specialist (slice 0019 §4)', () =>
     });
     expect(withEmpty.specialistTraits.ability).toBeNull();
     expect(withEmpty).toEqual(withUndefined);
-  });
-
-  it('jump_scope is never chosen while Barrel Racing is the only enabled discipline - it never even appears in the eligible list', () => {
-    expect(BARRELS_ELIGIBLE_ABILITY_TRAITS).not.toContain('jump_scope');
-    expect(BARRELS_ELIGIBLE_ABILITY_TRAITS.sort()).toEqual(['agility', 'speed', 'stamina', 'trainability'].sort());
-    for (let seed = 0; seed < 500; seed++) {
-      const { specialistTraits } = generateCandidate({
-        pool: QH_POOL,
-        abilityOneChance: 0.5,
-        robustnessOneChance: 0.5,
-        ageMinGameDays: 1000,
-        ageMaxGameDays: 1000,
-        seed,
-        eligibleAbilityTraits: BARRELS_ELIGIBLE_ABILITY_TRAITS,
-        abilitySpecialistPotential: 15,
-      });
-      expect(specialistTraits.ability).not.toBe('jump_scope');
-    }
-  });
-
-  it('throws if eligibleAbilityTraits is non-empty but abilitySpecialistPotential is not supplied', () => {
-    expect(() =>
-      generateCandidate({
-        pool: QH_POOL,
-        abilityOneChance: 0.5,
-        robustnessOneChance: 0.5,
-        ageMinGameDays: 1000,
-        ageMaxGameDays: 1000,
-        seed: 1,
-        eligibleAbilityTraits: BARRELS_ELIGIBLE_ABILITY_TRAITS,
-      })
-    ).toThrow();
   });
 });

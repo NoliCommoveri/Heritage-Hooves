@@ -54,8 +54,10 @@ import {
   updateBreedImageCounts,
   getBreedImageLabels,
   updateBreedImageLabels,
+  updateBreedAbilityRanges,
   type BreedRow,
 } from '../db/breeds';
+import { validateAbilityRangesJson } from '../engines/breeds/abilityRange';
 import {
   nextConsignmentDueGameDay,
   listStandingConsignmentListings,
@@ -692,6 +694,26 @@ export async function adminBreedsRoute(ctx: RequestContext, method: string): Pro
     counts.push({ breedId: breed.id, imageCount: parsed });
   }
 
+  // Slice 0029 §5 step 9: the ability_ranges editor - a blank box clears the breed's window back to
+  // "still generates, not judged" (§7 test 8); anything else must pass validateAbilityRangesJson
+  // before it is allowed to reach the database, same as an admin form field failing numeric
+  // validation elsewhere on this page.
+  const abilityRanges: { breedId: number; json: string | null }[] = [];
+  for (const breed of breeds) {
+    const rawValue = form[`ability_ranges_${String(breed.id)}`];
+    if (rawValue === undefined) continue;
+    const trimmed = rawValue.trim();
+    if (trimmed === '') {
+      abilityRanges.push({ breedId: breed.id, json: null });
+      continue;
+    }
+    const result = validateAbilityRangesJson(trimmed);
+    if (!result.ok) {
+      return page(`${breed.name}'s ability ranges: ${result.error}.`);
+    }
+    abilityRanges.push({ breedId: breed.id, json: trimmed });
+  }
+
   // One text box per existing numbered picture (image_index 1..breed.image_count, as rendered).
   // A blank value deletes the label (updateBreedImageLabels' own rule); anything else is stored
   // as typed - it's the operator's own caption, not game data, so there's nothing to validate.
@@ -704,7 +726,7 @@ export async function adminBreedsRoute(ctx: RequestContext, method: string): Pro
     }
   }
 
-  await Promise.all([updateBreedImageCounts(ctx.env, counts), updateBreedImageLabels(ctx.env, labels)]);
+  await Promise.all([updateBreedImageCounts(ctx.env, counts), updateBreedImageLabels(ctx.env, labels), updateBreedAbilityRanges(ctx.env, abilityRanges)]);
   return redirect('/admin/breeds?saved=1');
 }
 
