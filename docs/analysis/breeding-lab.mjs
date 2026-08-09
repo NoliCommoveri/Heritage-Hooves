@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 //
 // BREEDING LAB — a bench for the proposed conformation genetics, driven from the command line.
-// Written 2026-08-06 alongside docs/fixes/conformation-breed-type.md, so the operator can run in an
+// Written 2026-08-06 alongside docs/slices/0028-conformation-rebuild.md, so the operator can run in an
 // afternoon the experiments that would take months of real play: mint a founding batch, look at
 // what a player would see AND the numbers underneath it, pick two horses, roll five foals, then
 // breed those foals onward.
@@ -63,7 +63,7 @@
 //   --coax <n>            the operator's "coax the genes" mechanic (2026-08-07): a home-bred foal
 //                         may have n alleles moved ONE RUNG TOWARD its breed standard, at birth,
 //                         once for life. Never away, so breed type cannot erode. See
-//                         docs/fixes/foals-worse-than-parents.md. 0 = off.
+//                         docs/slices/0028-conformation-rebuild.md. 0 = off.
 //   --coax-policy <mode>  finish | worst — spend it on the allele closest to standard (a tested
 //                         player, converting "carries" into "breeds true") or the one furthest
 //                         from it (a player going on looks). 'finish' by default.
@@ -157,7 +157,7 @@ const TODAY = {
   noiseSd: 6,                                   // conformation_noise_sd,  migration 0031
 };
 
-// --- PROPOSED engine — docs/fixes/conformation-breed-type.md §4 -------------
+// --- PROPOSED engine — docs/slices/0028-conformation-rebuild.md §4 -------------
 // Not in the game. These are the numbers under test; move them here and re-run.
 //
 // Everything under "the founding-quality dials" was added 2026-08-07, after the operator asked
@@ -323,7 +323,7 @@ function streamFor(seed, label) {
 }
 
 // ===========================================================================================
-// The proposed type gene — docs/fixes/conformation-breed-type.md §4.2/§4.4
+// The proposed type gene — docs/slices/0028-conformation-rebuild.md §4.2/§4.4
 // ===========================================================================================
 const rungValue = (r) => PROP.rungBase + r * PROP.rungStep;
 const nearestRung = (v) => Math.max(0, Math.min(rungCount() - 1, Math.round((v - PROP.rungBase) / PROP.rungStep)));
@@ -655,7 +655,7 @@ function maybeDrift(allele, breedCode, trait, rng) {
  * The genetic rule is unchanged from the first draft and is what keeps it safe: the allele moves ONE
  * RUNG TOWARD the foal's own breed standard, never away and never past it. Breed type therefore
  * strictly improves and can never erode — the objection that sank random drift
- * (docs/fixes/conformation-founding-quality.md §5) — and an NPC stable that never buys it never moves.
+ * (docs/slices/0028-conformation-rebuild.md §5) — and an NPC stable that never buys it never moves.
  * It is directed and visible, so the breeding preview's Punnett square stays exact.
  *
  * `coaxPolicy` is which allele the money buys:
@@ -701,7 +701,7 @@ function coaxGenotype(state, genotype, breedCode, steps, policy) {
  * ALWAYS visible under the `worst` expression rule. On a heterozygote it costs one allele step; on a
  * homozygote it costs two, which is the honest price of the guarantee and is worth knowing about,
  * because it means the mechanic does twice as much genetic work in exactly the case a line is most
- * stuck. Measured against 'allele' in docs/fixes/foals-worse-than-parents.md.
+ * stuck. Measured against 'allele' in docs/slices/0028-conformation-rebuild.md.
  */
 function coaxShownStep(genotype, breedCode) {
   let worst = null;
@@ -1367,7 +1367,7 @@ function cmdSweep(flags) {
  *             many correct alleles the horse carries, score as the tie-break.
  *
  * The gap between these two is the entire value of the conformation test (fix document §12.1/§12.2),
- * and it is much larger than anyone expected — see docs/fixes/conformation-founding-quality.md §3.
+ * and it is much larger than anyone expected — see docs/slices/0028-conformation-rebuild.md §3.
  */
 function targetAlleleCount(h) {
   return CONF_TRAITS.reduce((a, t) => {
