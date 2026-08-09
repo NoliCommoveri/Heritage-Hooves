@@ -5,18 +5,57 @@ documents. Nothing is built; what exists is a set of hooks placed deliberately a
 made in passing. This document collects them, resolves the four forks the operator had to decide,
 and specifies the whole stage.
 
-Every decision below is settled. Where a number is a first guess it says so (§11).
+Every decision below is settled. Where a number is a first guess it says so (§10).
 
-Next free migration number is `0176`, **unless `docs/slices/0028-conformation-genetics.md` lands first**,
-which it should (see below) — that fix claims `0176`–`0178` and this slice shifts up. Migration
-numbers are claimed at build time, not when a document is written (overview §13). Every migration
-also needs registering in `src/db/migrations.ts` (CLAUDE.md §8).
+Migration numbers are claimed at build time, not when a document is written (overview §13). Every
+migration also needs registering in `src/db/migrations.ts` (CLAUDE.md §8).
 
-**Build the quality-band fix before this.** Writing this slice turned up a defect in
-`generateCandidate` — the founding quality band never reads a breed's `ideal_vector`, so "mid" has
-never meant what it was supposed to mean. Fixing it makes every new horse better, which moves the
-population that §10.1's training numbers were measured against. Landing it first means training is
-tuned once rather than tuned and retuned.
+---
+
+## Amendment, 2026-08-09 — reviewed against slices 0028 and 0029
+
+**Read this section before §1.** Nothing here is built. This document was written 2026-08-06,
+between the two slices that rebuilt the genetics it measures itself against, and it was reviewed
+against them on 2026-08-09.
+
+**The four operator decisions in §1 all stand, and every mechanism in §2–§8 still fits the code.**
+The tab infrastructure (§6.1), `bringInFromPasture`'s frozen-days credit (§3.4), `workloadFactor`
+(§5.1), `appraiseHorseForStable` (§5.2), `getEnabledDisciplines`, `feedLevelDefinition`,
+`noticeCareDue` and the `ACTION_COSTS` comment naming `'start_training'` are all present and
+unchanged. What moved is the numbers, one factual claim about the scorers, and one of §2.4's three
+reasons.
+
+**Seven things this review changed. Each is marked in place below.**
+
+1. **§0's "build the quality-band fix before this" is done.** That fix became
+   `docs/slices/0028-conformation-genetics.md` and landed 2026-08-07 (migrations `0177`–`0186`);
+   `docs/slices/0029-ability-genetics.md` landed 2026-08-09 (`0187`–`0192`). **Next free migration
+   is `0193`** (§7 renumbered).
+2. **§2.3's claim that both scorers already take `trainingFactor` is wrong.** `scoreAbilityEntry`
+   does; **`scoreEntry` never has** — it carries `careModifier`, `tackModifier` and `ageModifier`
+   only (`git log -S trainingFactor -- src/engines/showing/score.ts` returns one commit, and it is
+   the comment, not a parameter). The conformation scorer needs the parameter added.
+3. **§2.4's first reason is dead and its conclusion is stronger.** Conformation no longer calls
+   `realization()` at all (slice 0028 §2.4), so the double-counting argument no longer applies.
+   The ability-word leak is now the whole of the case — **plus a new fourth reason that did not
+   exist in August 6th's code**: slice 0029 clamps ability to the breed's window *inside*
+   `abilityGeneticValue`, before `realization()` is applied. A `trainingFactor > 1` on
+   `realization()` would push expressed ability straight back out through that ceiling.
+4. **Every number in §10.1 was measured against an engine that no longer exists**, and
+   `docs/analysis/training-effect.mjs` models that dead engine throughout. §10.1 is rewritten to
+   say which of its conclusions survive and which do not, and the tool should be deleted rather
+   than repaired (§10.2).
+5. **Training now multiplies *after* slice 0029's ability window clamp**, deliberately. Stated in
+   §2.3 so nobody later reads the window as absolute and "fixes" it.
+6. **`npc_training_level = 2` is a difficulty increase applied to horses the children already
+   own**, measured against slice 0028 §3.2's day-one competitiveness table. §4 now says so and
+   flags it as an operator decision rather than a tuning default.
+7. **The appraisal asymmetry in §5.2**: an NPC horse's training level is derived from ownership and
+   stored nowhere, so `appraise()` reads it as Untrained while the judge reads it as level 2.
+
+**Scheduling.** Training adds no genotype and reads none, so it is **independent of the world reset
+that slices 0028 and 0029 are both still waiting on** (0028 §8, 0029 §8). It can land on either
+side of it without changing anything. Do not let it ride that reset or delay for it.
 
 ---
 
@@ -48,6 +87,20 @@ Read this before anything else — most of the design was already written down, 
    make it a record of spending rather than of breeding.
 3. **Novice / Open / Champion ranks exist** (slice 0026, migration 0165). Training is now the obvious
    lever for climbing them, which raises how hard it is allowed to bite.
+
+**Two more since, and they are the reason for the 2026-08-09 amendment above:**
+
+4. **Conformation is Mendelian now** (slice 0028). One 25-allele locus per trait, a rung every 4
+   points, a horse shows its worse allele, `conformation_noise_sd` 6 → 0.5, and founding bands are
+   *dealt* rather than drawn — so every horse of a band has the same word profile and only which
+   trait is which varies. Two consequences for training: a full trait correction is worth **more**
+   raw points than it used to be (genetics got stronger), while the merit spread *within* a rank
+   bracket got much **tighter** (a fixed +6% buys more of the field). §2.2 and §10.1 both turn on
+   this.
+5. **Ability is Mendelian and bounded** (slice 0029). Two loci per trait, expression is the mean of
+   four alleles, `ability_noise_sd` 6 → 1, and every value is clamped to the horse's own breed's
+   `ability_ranges` window **at expression, on every read**. That clamp is what closes the
+   cross-breed laundering loophole, and it is the thing §2.4 must not let training reach around.
 
 **Also found: training is missing from the build order entirely** (overview §13). It sits between
 Market and Tack in dependency terms — it prices against a market that now exists, and tack is the
@@ -129,10 +182,44 @@ Three properties, all deliberate:
 - **There is no training penalty.** Untrained is 1.000, not below it. A child who never opens the
   Training card is not punished — they miss an edge. This is the same principle as care's no-cliff-
   edges rule and the free-foals decision.
-- **The top of the band is +6%**, against care's ±5%, age's −15% and show noise at 10–15%. Training is
-  allowed to be slightly the largest of the modifiers a player *chooses*, and still much smaller than
-  genetics. Overview §8a's failure mode — care and equipment swinging results more than breeding does
-  — is the thing this number exists to stay under.
+- **The top of the band is +6%**, against care's ±5% (`care_modifier_min`/`max`, 0.95/1.05) and
+  age's −15%. Training is allowed to be slightly the largest of the modifiers a player *chooses*,
+  and still much smaller than genetics. Overview §8a's failure mode — care and equipment swinging
+  results more than breeding does — is the thing this number exists to stay under.
+
+  **Amended 2026-08-09. The third property is the one slice 0028 moved, and +6% now needs
+  re-deciding rather than re-confirming.** The original text compared +6% against "show noise at
+  10–15%"; on today's raw scores `show_noise_sd` (5, unchanged) is **about 7% per standard
+  deviation**, so the ladder's top is nearly a full SD of show luck rather than half of one. And
+  under slice 0028's dealt bands the field it sits in is far tighter than the one this number was
+  chosen against — measured, a field of eight same-band Quarter Horses spans **4.93 raw points of
+  merit, with 1.87 between first and second** (`node docs/analysis/horse-lab.mjs class
+  conformation:QH --n 8 --repeat 400`). On a raw score near 70 the ladder is worth:
+
+  | level | factor | raw points | in rungs of one trait |
+  |---|---|---|---|
+  | Started | 1.020 | +1.4 | ~0.9 |
+  | Working | 1.035 | +2.4 | ~1.5 |
+  | Schooled | 1.050 | +3.5 | ~2.2 |
+  | Polished | 1.060 | +4.2 | ~2.6 |
+
+  (One rung is 4 points of trait value; at `show_ideal_falloff` 2.0 that is 8 points on that
+  trait's score, ≈1.6 raw points once averaged across five weighted traits.)
+
+  **Read against genetics, +6% is now comfortably safe**: one trait moved Weak → Outstanding is
+  ~9.6 raw points, more than twice the whole ladder, where under the old engine a trait correction
+  was worth 3.9 and the ladder 4.4. Overview §8a's failure mode is further away than it was.
+
+  **Read against the field, it is not.** +4.2 is 85% of a same-band field's entire merit spread and
+  2.2× the gap between first and second, which means **a Polished horse of merely average merit for
+  its band out-scores the best untrained horse in that band's field** (73.7 against a measured
+  best of 72.63) before any noise is drawn. Since slice 0026 brackets shows by rank and slice 0028
+  mints each bracket at one band, that tight field is the field a child actually competes in.
+
+  These two readings pull opposite ways and the review did not resolve them — **measure before
+  building** (§10.2). If the field reading wins, cut the ladder's top rather than compressing the
+  whole table: Started sits inside the 1st-to-2nd gap and Working barely clears it, so the lower
+  rungs are not the problem — Polished, at 2.2× that gap, is.
 
 The engine is `src/engines/training/factor.ts`: `trainingFactorFor(level, config)`. Pure, no database
 access (CLAUDE.md §5.1) and **no randomness at all** — like care, every value here is a deterministic
@@ -147,31 +234,68 @@ scoreEntry:        finalScore = rawScore × careModifier × tackModifier × trai
 scoreAbilityEntry: finalScore = rawScore × careModifier × tackModifier × trainingFactor × ageModifier × aptitudeModifier + noise
 ```
 
-Both functions already take `trainingFactor` as a defaulted parameter. **Neither signature changes.**
-The only work is in `judgeOneClass` (`src/db/shows.ts`), which computes the programme code from the
-class (§2.1), looks up each horse's level, and passes a real number instead of the default — exactly
-the shape slice 0013 §8.4 used to wire care in.
+**Corrected 2026-08-09 — the original text said both functions already take `trainingFactor` as a
+defaulted parameter and that neither signature changes. Only one of them does.**
+
+- `scoreAbilityEntry` (`src/engines/showing/abilityScore.ts`) **does** carry
+  `trainingFactor?: number`, defaulted to 1.0 and already in the multiplier line. No change.
+- `scoreEntry` (`src/engines/showing/score.ts`) **does not, and never has.** `ScoreEntryParams`
+  carries `careModifier`, `tackModifier` and `ageModifier`; the only mention of training in that
+  file is a comment pointing at `realization()`. Add `trainingFactor?: number` alongside the other
+  three, defaulted to 1.0 in the same shape, so every existing caller keeps producing today's
+  number.
+
+The rest of the work is in `judgeOneClass` (`src/db/shows.ts`), which computes the programme code
+from the class (§2.1), looks up each horse's level, and passes a real number instead of the default
+— exactly the shape slice 0013 §8.4 used to wire care in.
 
 Batch the lookup. One query per class fetching every entered horse's row for that one programme code,
 not one query per horse — slice 0026 §7.5a.1 had to go back and fix precisely that pattern.
+
+**Training multiplies AFTER slice 0029's ability window clamp, and that is deliberate.** A
+discipline class scores ability values that `abilityGeneticValue` has already bounded to the
+horse's own breed's `ability_ranges` window; every modifier on this line — care, tack, age, breed
+aptitude, and now training — is applied outside that bound, so a trained horse can post a class
+score above what its breed's ceiling would allow as an *ability value*. Slice 0029 §3 settles this
+for show noise in the same position and in the same words: *"That is a race result, not the horse's
+stamina, and it is correct."* Training is the same shape. **Do not move it inside the clamp**, and
+do not read a class score exceeding a breed ceiling as a bug — §2.4 is where the clamp genuinely
+would be broken.
 
 ### 2.4 Do not wire `realization()` — and delete its dead parameters
 
 `realization()` carries `trainingFactor` and `careFactor` from slice 0006, both unset. **Leave
 training out of it, and remove both parameters.**
 
-Three reasons:
+**Amended 2026-08-09.** The original text gave three reasons. Slice 0028 §2.4 killed the first one
+and slice 0029 §2.2 added a stronger one in its place. The conclusion is unchanged and the case for
+it is now considerably harder:
 
-1. **Care already decided this** (slice 0013 §3.4): a modifier that moves displayed conformation
-   numbers double-counts, because realization already feeds the raw score the modifier then
-   multiplies again. The argument does not change when the modifier is called training.
-2. **`realization()` is shared by `conformationValues` and `abilityValues`.** Wiring training there
-   would raise a horse's ability values — and the ability values are exactly what `judgeOneClass`
-   bands into the permanent word in `horse_ability_words`. Decision 1 would be broken by a side door
-   that nothing in the ability-test code would show.
+1. ~~**Care already decided this** (slice 0013 §3.4): a modifier that moves displayed conformation
+   numbers double-counts.~~ **Dead as written.** Slice 0028 §2.4 took `realization()` off
+   conformation entirely — `conformationValues` does not call it, and has no `ageYears`/`coi`
+   parameter left to pass. There is no conformation double-count to avoid because there is no
+   conformation path through this function at all. (The *principle* stands and is now enforced
+   elsewhere; slice 0028 §4 rule 2 is explicit that putting anything back on conformation through
+   `realization()` is a defect.)
+2. **`abilityValues` is now `realization()`'s only caller**, which makes the ability-word leak the
+   whole of the case rather than one third of it. Wiring training there would raise a horse's
+   ability values — and those values are exactly what `judgeOneClass` bands into the permanent word
+   in `horse_ability_words`. Decision 1 would be broken by a side door that nothing in the
+   ability-test code would show.
 3. **A defaulted parameter nobody sets is a trap** for the session that finds it. Both stages that
    would have used these have now decided against them. Removing them is a two-line change with no
    behavioural effect, and it closes the trap.
+4. **New, and the sharpest of the four: it would break slice 0029's breed window.** `abilityValues`
+   clamps to `[floor, ceiling]` *inside* `abilityGeneticValue`, then multiplies by `realization()`
+   in `expressedValue`. Realization is ≤ 1 today, so the clamp holds. A `trainingFactor > 1` makes
+   it > 1 and the expressed value walks straight back out through the ceiling — silently defeating
+   the guarantee slice 0029 §2.2 calls *"the only reading that cannot be gamed"*, the one that
+   stops an Arabian × Quarter Horse cross laundering high-stamina alleles into a horse registered
+   as a Quarter Horse. Nothing would fail; the bound would just quietly stop being a bound.
+
+Deleting both parameters is what makes reason 4 unreachable by construction rather than by
+convention, which is why it is worth doing even though nothing sets them today.
 
 This is a deliberate departure from slice 0006 §107's plan for those parameters. Record it in the
 build log with the reasoning above.
@@ -307,6 +431,32 @@ is.** Keep it as data and keep it easy to change — CLAUDE.md's closing warning
 Setting it to 0 makes training a pure player advantage; setting it to 4 makes the field permanently
 Polished and training a treadmill players run to stay level. Neither is the intent; 2 is.
 
+**Flagged 2026-08-09 for the operator, before building. Shipping this at 2 is a difficulty increase
+applied to horses the children already own.** Slice 0028 §3.2 measured a founding horse as
+*"competitive in Novice on day one — a ribbon in half its starts"* (21% wins, 52% top-3), and it
+measured that with **no training on either side**, because training did not exist. Seeding
+`npc_training_level = 2` makes every computer horse in every field about 2.5 raw points better the
+morning it deploys, against a merit spread of 4.93 across a same-band field (§2.2) — a child's
+existing untrained stock gets visibly worse at nothing they did, and stays worse until they pay 250
+and a turn per horse per programme.
+
+That is exactly what §10.1 intended (*"one programme, run properly, is what it costs to draw level
+with the computer field"*), so it is a real design position and not an accident. But it was taken
+against the old engine and before rank brackets existed, and it is the kind of change a child
+notices as *"I used to place and now I don't."* Three options, worth putting to the operator rather
+than defaulting:
+
+- **Ship at 2**, as specified. Cleanest statement of intent; costs the children a visible step
+  backwards on day one.
+- **Ship at 0 and raise it** once the household has trained a few horses. Training is pure upside
+  first, and the field catches up when nobody is startled by it. Costs nothing structurally — it is
+  one config edit at `/admin/config`, which is the whole reason it is a live tunable.
+- **Ship at 1** (Started, +2%) as a halfway house.
+
+Whichever is chosen, **re-run slice 0028 §3.2's competitiveness table with it applied** — that
+table is the household's only measured statement of how hard the game is, and this number moves
+every row of it.
+
 ---
 
 ## 5. Consequences elsewhere
@@ -347,6 +497,19 @@ guide value all pick it up at once (slice 0026 §1.5's route).
 
 Without this the NPC market underprices every trained horse and a child sells a Polished mare for the
 price of an untrained one.
+
+**One asymmetry to decide, found 2026-08-09.** §4 derives an NPC horse's training level from
+ownership and writes no rows; `highestTrainingLevel(rows)` therefore reads **0** for every NPC
+horse, so `appraise()` prices it as Untrained while `judgeOneClass` judges it at
+`npc_training_level`. A player buys an NPC horse at the untrained price and — per §3.4's
+buying-out-of-an-NPC-stable rule, which fires *after* the price is computed — owns a level-2 horse
+the same instant. The gap is small at today's numbers (`market_training_factors[2]` is 1.06, so
+about 6% of the horse's value) and it errs in the child's favour, which is the right direction for
+an error to run. **Recommendation: leave it, and say so in a comment**, rather than growing a
+second ownership-derived read inside `appraise()` for six percent. Note it here so the next session
+finds it stated rather than discovers it as a bug. The reverse direction is already correct: a
+player *selling* into an NPC buy offer is paid for the levels they actually bought, because their
+horse has real rows.
 
 ### 5.3 The show snapshot
 
@@ -412,22 +575,26 @@ No new admin screen. Every number is a live config key at `/admin/config`.
 
 ## 7. Data
 
-**0176 — `horse_training`.** The permanent level. `horse_id` → `horses`, `programme_code` TEXT,
+**Renumbered 2026-08-09: `0176`–`0192` are all taken (slices 0028 and 0029). Next free is `0193`.**
+Claim the numbers at build time, not from this list (overview §13).
+
+**0193 — `horse_training`.** The permanent level. `horse_id` → `horses`, `programme_code` TEXT,
 `level` INTEGER NOT NULL DEFAULT 0, `last_trained_game_day` INTEGER, `total_sessions` INTEGER NOT NULL
 DEFAULT 0. `UNIQUE (horse_id, programme_code)`, which is what the upsert conflicts on.
 
-**0177 — `training_programmes`.** One row per enrolment: `horse_id`, `programme_code`,
+**0194 — `training_programmes`.** One row per enrolment: `horse_id`, `programme_code`,
 `started_game_day`, `length_game_days` (snapshot), `due_game_day`, `sessions_done`,
 `last_session_tick_seq`, `last_session_game_day`, `status` CHECK `('in_progress','completed')`,
 `cost_paid`. Index on `(status, due_game_day)` for the tick stage, and on `(horse_id, status)` for the
 card — both are queries this slice actually makes (CLAUDE.md §7).
 
-**0178 — `show_entries.training_level_applied`.** Plain `ALTER TABLE ADD COLUMN`.
+**0195 — `show_entries.training_level_applied`.** Plain `ALTER TABLE ADD COLUMN`.
 
-**0179 — `ledger` kind `training`.** The usual full table rebuild; SQLite cannot `ALTER` a `CHECK`.
-Follow `0171_ledger_add_gelding_kind.sql` exactly.
+**0196 — `ledger` kind `training`.** The usual full table rebuild; SQLite cannot `ALTER` a `CHECK`.
+Follow `0171_ledger_add_gelding_kind.sql` exactly. Note `0185_ledger_add_prenatal_care_kind.sql` is
+the more recent worked example of the same rebuild.
 
-**0180 — config defaults.** All of §11's keys in one `json_set`.
+**0197 — config defaults.** All of §10's keys in one `json_set`.
 
 ---
 
@@ -476,6 +643,22 @@ Named so a future session knows they were considered.
 14. `horse_training` and `training_programmes` both appear in `src/db/reset.ts`'s table list and in
     `deletableHorseSql`'s lists.
 
+**Added 2026-08-09:**
+
+15. `scoreEntry` with no `trainingFactor` produces the identical score it produces today — the
+    defaulted-parameter guarantee, for the one scorer that is gaining the parameter rather than
+    already having it (§2.3).
+16. **`realization()` takes three arguments.** A source-reading test in the shape of
+    `test/router-paths.test.ts` and `test/horse-tabs-source.test.ts`: read
+    `src/engines/conformation/model.ts` off disk and fail if `realization`'s signature grows a
+    fourth or fifth parameter, or if `conformationValues` mentions `realization` at all. This
+    guards §2.4 reasons 2 and 4 and slice 0028 §4 rule 2 with one assertion, and it is the only
+    kind of test that catches "somebody added the parameter back" — a behavioural test cannot,
+    because nothing would set it.
+17. **A Polished horse's expressed ability values are unchanged by training** — same numbers as the
+    identical untrained horse, still inside the breed's `ability_ranges` window (slice 0029 §2.2).
+    The behavioural half of test 16: training reaches the class score and never the horse.
+
 ---
 
 ## 10. Numbers that are first guesses
@@ -494,31 +677,84 @@ treadmill and it is invisible until a child notices they cannot win. And the top
 that a Polished ordinary horse beats an Untrained good one more often than feels right, that is the
 number to cut, not the noise.
 
-### 10.1 Measured, before building
+### 10.1 Measured, before building — **superseded 2026-08-09, read §10.2 first**
 
-`docs/analysis/training-effect.mjs` (`node docs/analysis/training-effect.mjs`) runs the live
-conformation pipeline — real ideal vector, real judges, real falloff and noise — over 200,000 classes
-per row against the numbers above. Re-run it after any retune. What it says today:
+**Every measurement in this section was taken against the pre-slice-0028 conformation engine and
+most of it is now wrong.** `docs/analysis/training-effect.mjs` carries its own copy of the game's
+constants — `potential × 5`, `conformation_noise_sd = 6`, `quality_bands.polygenic_one_chance`, the
+un-snapped ideal vectors — and every one of those was replaced by slices 0028 and 0029. The tool
+still runs and still prints numbers; they describe a game that no longer exists. It is exactly the
+drift its own header warned about and CLAUDE.md §11 now names by file.
 
-**One completed programme with the session bonus (Untrained → Working) is worth +2.4 raw points**, a
-63% win rate against the identical untrained horse, and it moves a player horse in a field of eight
-from 8.3% wins to 12.4% — which is exactly the 12.5% a fair field gives. That is the cleanest
-justification for `npc_training_level = 2` there is: **one programme, run properly, is what it costs
-to draw level with the computer field.** Neglecting training entirely costs about a third of a
-player's wins (12.4% → 8.3%); it is a real penalty, but a horse that never trains still places top
-three nearly a third of the time.
+Kept below, struck through where refuted, because **which conclusions survive is itself the useful
+finding** — and the ones that survive are the ones that only ever depended on the training factor
+and `show_noise_sd`, neither of which either slice touched.
 
-**Breeding still dominates, comfortably.** Bringing one conformation trait onto its breed's target is
-worth 3.9 raw points; the whole training ladder is worth 4.4. A fully Polished founding-grade horse
-still loses to an untrained horse with three traits on target 60% of the time, and to a fully bred one
-81% of the time. Overview §8a's failure mode — equipment and care swinging results more than genetics
-— does not happen at these numbers.
+**Still true — head-to-head.** One completed programme with the session bonus (Untrained → Working,
++3.5%) is worth **+2.4 raw points** and wins **~64%** against the identical untrained horse. That
+number is `Φ(Δ / (show_noise_sd × √2))` and nothing about it reads the genetics engine, so it
+survives the rebuild intact. Polished against Untrained is +4.2 points and ~72%.
 
-**The one number sitting at its limit is the top of the ladder.** Polished is worth 1.14 traits'
-worth of breeding, which is slightly more than one full trait bought with money. If that reads as too
-much when the children play it, cut Polished from 1.060 to 1.050 (0.95 traits) rather than touching
-anything else — the lower levels are all comfortably under.
+**Still true — the shape of the argument for `npc_training_level = 2`.** One programme run properly
+is roughly what it costs to draw level with a field that is uniformly one band better trained. The
+*consequence* of shipping it that way is now flagged in §4 as an operator decision.
 
-Costing, for scale: at 90 game days a programme is about three real days, and taking one horse from
-Untrained to Polished costs 1000 across roughly twelve real days — against a farrier call at 30, a
-full genotype panel at 700, and a show win paying 600.
+~~**Breeding still dominates, comfortably.** Bringing one conformation trait onto its breed's target
+is worth 3.9 raw points; the whole training ladder is worth 4.4.~~ **Refuted in the player's
+favour.** Under slice 0028 a rung is 4 points of trait value and 8 points of that trait's score, so
+one trait moved Weak → Outstanding is ~9.6 raw points against the ladder's 4.2. Breeding dominates
+by more than twice what this paragraph claimed, not by less. Overview §8a's failure mode is further
+away than it was.
+
+~~**The one number sitting at its limit is the top of the ladder.** Polished is worth 1.14 traits'
+worth of breeding.~~ **Refuted, but the conclusion happens to survive for a different reason.**
+Polished is now worth about 0.44 of a trait, not 1.14 — yet it is still the number to watch,
+because slice 0028's dealt bands collapsed the *within-band* merit spread to 4.93 points and
+Polished is 85% of it (§2.2). The old advice — if it reads as too much, cut Polished 1.060 → 1.050
+and leave the lower levels alone — is still the right first move, for a reason this section could
+not have known.
+
+~~It moves a player horse in a field of eight from 8.3% wins to 12.4%.~~ **Unmeasured.** The field
+this was taken in no longer exists. See §10.2.
+
+**Costing is unchanged** and still reads right: at 90 game days a programme is about three real
+days, and taking one horse from Untrained to Polished costs 1000 across roughly twelve real days —
+against a farrier call at 30, a full genotype panel at 700, prenatal care at 500, and a show win
+paying 600.
+
+### 10.2 What to measure before building, and with what
+
+**Delete `docs/analysis/training-effect.mjs` as part of this slice.** Do not repair it. It is one
+of the four tools CLAUDE.md §11 calls *"unreliable for describing"* a system that exists, and
+`docs/analysis/horse-lab.mjs` replaced it on 2026-08-09 by importing the real engines out of `src/`
+and building a real database out of `migrations/`, so it cannot drift the same way. Repairing the
+old tool would mean hand-copying the 25-rung ladder, the dealt bands and the ability windows into a
+third place.
+
+**What horse-lab can already answer, today, with no code written.** `class` takes `--care <n>`,
+which occupies the identical slot in the multiplier line that training will, so the ladder's effect
+on a field is measurable before the first migration:
+
+```
+node docs/analysis/horse-lab.mjs class conformation:QH --n 8 --repeat 400
+node docs/analysis/horse-lab.mjs compare class conformation:QH --n 8 --set care_modifier_max=1.06
+```
+
+**What it cannot, and the one tooling change this slice owes it.** `--care` applies its multiplier
+to **every horse in the field** (`lab/shows.mts`), which is right for care and wrong for training —
+the question that decides §2.2 is *one* trained horse against an untrained field, and its mirror,
+one untrained player horse against a field all sitting at `npc_training_level`. **Add a per-horse
+modifier to `class`** — the natural shape is `--training <level>` on the player's horse plus
+`--field-training <level>` on the rest, reading `training_level_factors` once it exists. That is a
+small addition to a tool built for exactly this and it is the honest way to settle §2.2's two
+opposing readings.
+
+**Three numbers to have before committing to the config defaults:**
+
+1. A Polished horse's win share in an otherwise untrained field of eight of its own band, against
+   the 12.5% a fair field gives and the 25.3% the best untrained horse currently takes.
+2. An untrained player horse's win share in a field at `npc_training_level = 2` — this is slice
+   0028 §3.2's Novice row re-run with §4 applied, and it is the number the operator's choice in §4
+   turns on.
+3. The same two for a discipline class, where ability is window-clamped (§2.3) and breed aptitude
+   is a second multiplier. Conformation and discipline classes need not come out the same.
