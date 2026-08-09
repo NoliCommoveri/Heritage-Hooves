@@ -3,3 +3,4 @@ node_modules
 dist
 .dev.vars
 docs/analysis/.breeding-lab*.json
+docs/analysis/.horse-lab*.json
