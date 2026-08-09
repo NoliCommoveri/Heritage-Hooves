@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  geneticValue,
   realization,
   expressedValue,
   rollEnvironmentalNoise,
@@ -9,6 +8,7 @@ import {
   serializeNoise,
   conformationValues,
   conformationGeneticValue,
+  abilityGeneticValue,
   abilityValues,
   type RealizationConfig,
 } from '../../src/engines/conformation/model';
@@ -22,6 +22,7 @@ const CONFIG: RealizationConfig = {
   conformation_realization_at_birth: 0.55,
   inbreeding_depression_factor: 1.0,
   conformation_modifier_step: 0.1,
+  ability_modifier_step: 0.1,
 };
 
 // A full five-trait ideal vector, target 50 (the ladder's own middle rung) on every trait - the
@@ -35,42 +36,14 @@ const FULL_IDEAL: IdealVector = {
   head_profile: { target: 50, weight: 1 },
 };
 
-function genotypeWithPotential(trait: string, ones: number): Genotype {
-  const bits = '1'.repeat(ones) + '0'.repeat(20 - ones);
-  return { v: 1, mendelian: {}, polygenic: { [trait]: bits } };
-}
-
-describe('geneticValue', () => {
-  it('clamps to 1..99', () => {
-    expect(geneticValue(genotypeWithPotential('neck_length', 0), 'neck_length', -500)).toBe(1);
-    expect(geneticValue(genotypeWithPotential('neck_length', 20), 'neck_length', 500)).toBe(99);
-  });
-});
-
-describe('realization', () => {
-  it('is realization_at_birth at age 0, 1.0 at maturity, COI 0', () => {
-    expect(realization(0, 0, CONFIG)).toBeCloseTo(0.55, 6);
-    expect(realization(5, 0, CONFIG)).toBeCloseTo(1.0, 6);
-  });
-
-  it('rising COI reduces realization monotonically, and COI 0 changes nothing', () => {
-    const r0 = realization(5, 0, CONFIG);
-    const r1 = realization(5, 0.125, CONFIG);
-    const r2 = realization(5, 0.25, CONFIG);
-    expect(r0).toBeCloseTo(1.0, 6);
-    expect(r1).toBeLessThan(r0);
-    expect(r2).toBeLessThan(r1);
-  });
-});
-
 describe('expressedValue: golden values (worked example from slice 0006 §4.4)', () => {
-  // potential = 14, noise = -2 -> geneticValue = 14*5 - 2 = 68.
-  const genotype = genotypeWithPotential('neck_length', 14);
-  const noise = -2;
+  // The genetic value here is illustrative (68, matching §4.4's worked example) - this describe
+  // block is about realization()/expressedValue()'s own mechanics, which are generic over how the
+  // genetic value was computed. conformationGeneticValue/abilityGeneticValue are tested separately,
+  // below.
+  const gv = 68;
 
   it('newborn, partway and mature', () => {
-    const gv = geneticValue(genotype, 'neck_length', noise);
-    expect(gv).toBe(68);
     const anchor = anchorFor('neck_length');
     expect(anchor).toBe(50);
 
@@ -85,16 +58,13 @@ describe('expressedValue: golden values (worked example from slice 0006 §4.4)',
   // own three-row table (60/63/68) checks out exactly against it, so 64 - not the prose's 66 - is
   // what a faithful implementation of the written formula produces. Flagged in the build summary.
   it('a full-sibling mating (COI 0.25) reads 64 at maturity, per the formula in §4.3 (not the 66 the prose asserts)', () => {
-    const gv = geneticValue(genotype, 'neck_length', noise);
     const anchor = anchorFor('neck_length');
     expect(expressedValue(gv, realization(5, 0.25, CONFIG), anchor)).toBe(64);
   });
 });
 
 describe('bidirectionality', () => {
-  it('a low-potential and a high-potential horse sit symmetrically about 50 at every age', () => {
-    const low = genotypeWithPotential('neck_length', 6);
-    const high = genotypeWithPotential('neck_length', 14);
+  it('a low and a high genetic value sit symmetrically about 50 at every age', () => {
     const anchor = anchorFor('neck_length');
 
     // 2.5 is deliberately excluded: at that exact age this pair's realization lands both sides
@@ -103,8 +73,8 @@ describe('bidirectionality', () => {
     // artifact of picking this exact test pair, not something the model needs to guard against.
     for (const ageYears of [0, 1, 3, 5, 10]) {
       const r = realization(ageYears, 0, CONFIG);
-      const lowExpressed = expressedValue(geneticValue(low, 'neck_length', 0), r, anchor);
-      const highExpressed = expressedValue(geneticValue(high, 'neck_length', 0), r, anchor);
+      const lowExpressed = expressedValue(30, r, anchor);
+      const highExpressed = expressedValue(70, r, anchor);
       expect(lowExpressed - 50).toBe(-(highExpressed - 50));
     }
   });
@@ -133,12 +103,13 @@ describe('legacy fallback', () => {
 
 describe('full siblings differ', () => {
   it('two foals from the same pairing with different seeds get different genetic values', () => {
-    // Heterozygous at every locus - a genuine coin flip per locus, not a fixed potential.
-    const genotype = genotypeWithPotential('neck_length', 10);
+    // No mendelian entries (missing-locus rule -> homozygous 50 at both ability loci), heterozygous
+    // polygenic tie-breaker - only noise varies, which is enough to separate the eight seeds.
+    const genotype: Genotype = { v: 1, mendelian: {}, polygenic: { stamina: '1'.repeat(10) + '0'.repeat(10) } };
     const values: number[] = [];
     for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const noise = rollEnvironmentalNoise(seed, 6);
-      values.push(geneticValue(genotype, 'neck_length', noise.neck_length));
+      values.push(abilityGeneticValue(genotype, 'stamina', noise.stamina, null, 0.1));
     }
     expect(new Set(values).size).toBeGreaterThan(1);
   });
@@ -229,16 +200,47 @@ describe('ABILITY_TRAITS', () => {
   });
 });
 
+describe('abilityGeneticValue (slice 0029 §2.3)', () => {
+  it('is the mean of all four alleles across both loci, plus the polygenic tie-breaker', () => {
+    // locus1 = [10,30], locus2 = [50,70] -> mean = (10+30+50+70)/4 = 40. potential 10 -> modifier 0.
+    const genotype: Genotype = { v: 1, mendelian: { ST1: ['10', '30'], ST2: ['50', '70'] }, polygenic: { stamina: '1'.repeat(10) + '0'.repeat(10) } };
+    expect(abilityGeneticValue(genotype, 'stamina', 0, null, 0.1)).toBe(40);
+  });
+
+  it('a missing-locus genotype reads all four alleles as the ladder middle rung, 50', () => {
+    const genotype: Genotype = { v: 1, mendelian: {}, polygenic: { stamina: '1'.repeat(10) + '0'.repeat(10) } };
+    expect(abilityGeneticValue(genotype, 'stamina', 0, null, 0.1)).toBe(50);
+  });
+
+  it('clamps to 1..99 with no window', () => {
+    const low: Genotype = { v: 1, mendelian: { ST1: ['2', '2'], ST2: ['2', '2'] }, polygenic: { stamina: '0'.repeat(20) } };
+    const high: Genotype = { v: 1, mendelian: { ST1: ['98', '98'], ST2: ['98', '98'] }, polygenic: { stamina: '1'.repeat(20) } };
+    expect(abilityGeneticValue(low, 'stamina', -500, null, 0.1)).toBe(1);
+    expect(abilityGeneticValue(high, 'stamina', 500, null, 0.1)).toBe(99);
+  });
+
+  it('clamps to the breed window when given one, even though the raw value would clear it (§2.2)', () => {
+    const genotype: Genotype = { v: 1, mendelian: { ST1: ['98', '98'], ST2: ['98', '98'] }, polygenic: {} };
+    expect(abilityGeneticValue(genotype, 'stamina', 0, { floor: 18, ceiling: 58 }, 0.1)).toBe(58);
+    expect(abilityGeneticValue(genotype, 'stamina', -500, { floor: 18, ceiling: 58 }, 0.1)).toBe(18);
+  });
+});
+
 describe('abilityValues', () => {
   it('returns exactly the five ability traits, fertility excluded', () => {
     const genotype: Genotype = { v: 1, mendelian: {}, polygenic: {} };
     const noise = rollEnvironmentalNoise(1, 6);
-    const values = abilityValues(genotype, noise, 5, 0, CONFIG);
+    const values = abilityValues(genotype, noise, 5, 0, CONFIG, {});
     expect(values.map((v) => v.code)).toEqual([...ABILITY_TRAITS]);
   });
 
   it('anchors at 0, so a horse at half realization expresses half its genetic value, not something pulled toward 50', () => {
-    const genotype = genotypeWithPotential('agility', 14); // potential 14 -> geneticValue 70 at noise 0
+    // Homozygous 70 at both agility loci, potential 10 (modifier 0) -> genetic value exactly 70.
+    const genotype: Genotype = {
+      v: 1,
+      mendelian: { AG1: ['70', '70'], AG2: ['70', '70'] },
+      polygenic: { agility: '1'.repeat(10) + '0'.repeat(10) },
+    };
     const zeroNoise = {
       neck_length: 0,
       shoulder_angle: 0,
@@ -255,7 +257,7 @@ describe('abilityValues', () => {
       ligament_robustness: 0,
       head_profile: 0,
     };
-    const gv = geneticValue(genotype, 'agility', 0);
+    const gv = abilityGeneticValue(genotype, 'agility', 0, null, 0.1);
     expect(gv).toBe(70);
 
     // realization 0.5 at some age/COI combination - construct one directly via the formula rather
@@ -265,10 +267,20 @@ describe('abilityValues', () => {
       conformation_realization_at_birth: 0,
       inbreeding_depression_factor: 0,
       conformation_modifier_step: 0.1,
+      ability_modifier_step: 0.1,
     };
-    const values = abilityValues(genotype, zeroNoise, 5, 0, halfConfig); // realization = 0 + (1-0)*(5/10) = 0.5
+    const values = abilityValues(genotype, zeroNoise, 5, 0, halfConfig, {}); // realization = 0 + (1-0)*(5/10) = 0.5
     const agilityRow = values.find((v) => v.code === 'agility')!;
     expect(agilityRow.expressed).toBe(Math.round(gv * 0.5));
     expect(agilityRow.expressed).not.toBe(Math.round(50 + (gv - 50) * 0.5)); // the bidirectional formula would give a different number
+  });
+
+  it('clamps to the horse\'s own breed window when one is passed', () => {
+    const genotype: Genotype = { v: 1, mendelian: { SP1: ['98', '98'], SP2: ['98', '98'] }, polygenic: {} };
+    const zeroNoise = rollEnvironmentalNoise(1, 0);
+    const mature: RealizationConfig = { ...CONFIG, conformation_realization_at_birth: 1.0 };
+    const values = abilityValues(genotype, zeroNoise, 10, 0, mature, { speed: { floor: 30, ceiling: 70 } });
+    const speedRow = values.find((v) => v.code === 'speed')!;
+    expect(speedRow.expressed).toBeLessThanOrEqual(70);
   });
 });

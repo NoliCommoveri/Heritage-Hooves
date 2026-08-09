@@ -104,6 +104,24 @@ export const LOCI: readonly Locus[] = [
   { code: 'BL', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
   { code: 'HS', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
   { code: 'HP', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  // Ten ability type loci, slice 0029 §2.3 - two per ability trait (stamina, jump_scope, speed,
+  // trainability, agility), on the same 25-rung ladder the five conformation type loci above use.
+  // Appended after HP, never inserted earlier - this file's own append-only rule. Two loci per trait
+  // (not one) is deliberate (§2.1): with one locus, two homozygous parents produce zero-variance
+  // foals and breeding becomes arithmetic; two loci keeps a genuine positive-surprise foal possible
+  // while still collapsing foal SD from ~11 points to ~3. src/engines/ability/gene.ts owns the rest
+  // of the ability ladder's maths (window clamp, band deal, ratchet); this array is just the allele
+  // list, exactly as this file's header comment already says for the conformation five.
+  { code: 'ST1', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  { code: 'ST2', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  { code: 'JS1', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  { code: 'JS2', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  { code: 'SP1', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  { code: 'SP2', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  { code: 'TR1', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  { code: 'TR2', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  { code: 'AG1', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
+  { code: 'AG2', alleles: TYPE_GENE_ALLELES, wildType: TYPE_GENE_WILD_TYPE },
 ] as const;
 
 // Ancestors beyond this many generations are treated as unrelated founders (pedigree.ts). This is

@@ -28,6 +28,7 @@ import { noiseFor, conformationValues, abilityValues } from '../engines/conforma
 import { coefficientOfInbreeding } from '../engines/genetics/pedigree';
 import { parseAbilityWeights } from '../engines/showing/abilityScore';
 import { parseIdealVector } from '../engines/showing/score';
+import { parseAbilityRanges } from '../engines/breeds/abilityRange';
 import type { TraitCode } from '../engines/genetics/polygenic';
 import { selectBreedingPairs, type BreedingCandidate, type SelectionTarget } from '../engines/npc/selection';
 
@@ -318,14 +319,15 @@ export function expressedFor(
   const genotype = parseGenotype(horse.genotype);
   const ageYears = (gameDay - horse.born_game_day) / config.values.game_days_per_year;
   const noise = noiseFor(horse.rng_seed, horse.environmental_noise);
+  const breed = horse.breed_id !== null ? breedById.get(horse.breed_id) : undefined;
   let values;
   if (kind === 'conformation') {
-    const breed = horse.breed_id !== null ? breedById.get(horse.breed_id) : undefined;
     const ideal = breed?.ideal_vector ? parseIdealVector(breed.ideal_vector) : null;
     const tested = npcHorseIsTested(horse, config.values.npc_tested_share);
     values = conformationValues(genotype, noise, config.values, ideal, tested);
   } else {
-    values = abilityValues(genotype, noise, ageYears, horse.coi, config.values);
+    const ranges = breed?.ability_ranges ? parseAbilityRanges(breed.ability_ranges) : {};
+    values = abilityValues(genotype, noise, ageYears, horse.coi, config.values, ranges);
   }
   const expressed: Partial<Record<TraitCode, number>> = {};
   for (const v of values) expressed[v.code] = v.expressed;

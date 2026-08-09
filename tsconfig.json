@@ -55,6 +55,10 @@
     // Same again: reads src/routes/horses.ts and src/render/horses.ts off disk to check that every
     // POST on the horse page redirects back to a named tab, and that all four tabs still have cards
     // behind them. Its pure half is test/horse-tabs.test.ts, which is type-checked normally.
-    "test/horse-tabs-source.test.ts"
+    "test/horse-tabs-source.test.ts",
+    // Same again: reads migrations/0188_seed_breed_ability_ranges.sql off disk (slice 0029 §4), so
+    // the seeded breed windows are asserted where they actually live.
+    "test/breeds/abilityRange.test.ts",
+    "test/ability/gene.test.ts"
   ]
 }

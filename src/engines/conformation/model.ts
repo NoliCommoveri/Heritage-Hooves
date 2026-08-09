@@ -14,6 +14,8 @@ import { potential, TRAITS, type TraitCode } from '../genetics/polygenic';
 import { getMendelianPair, type Genotype } from '../genetics/genotype';
 import { anchorFor, CONFORMATION_TRAITS, ABILITY_TRAITS } from './traits';
 import { TYPE_LOCUS_CODE, shownValueFor, meanValueFor } from './typeGene';
+import { ABILITY_LOCUS_CODES } from '../ability/gene';
+import { windowFor, type AbilityRanges, type AbilityWindow } from '../breeds/abilityRange';
 import type { IdealVector } from '../showing/score';
 
 export type NoiseByTrait = Record<TraitCode, number>;
@@ -61,17 +63,31 @@ export function noiseFor(rngSeed: number, storedJson: string | null): NoiseByTra
   return out;
 }
 
-/** §4.1. Ability traits only, from slice 0028 §4 rule 1 onward - conformation has its own version
- * below (conformationGeneticValue), split rather than branched, so ability's `potential * 5 + noise`
- * is untouched by anything this slice does to conformation's expression. Clamped to 1..99 so the
- * display bar never pins flush against a label. */
-export function geneticValue(genotype: Genotype, trait: TraitCode, noise: number): number {
-  const raw = potential(genotype, trait) * 5 + noise;
-  return Math.min(99, Math.max(1, raw));
-}
-
 function clamp1to99(raw: number): number {
   return Math.min(99, Math.max(1, Math.round(raw)));
+}
+
+/**
+ * Slice 0029 §2.3: an ability trait's genetic value is the MEAN of all four alleles across its two
+ * Mendelian loci (src/engines/ability/gene.ts's ABILITY_LOCUS_CODES), plus the demoted 20-bit
+ * polygenic block as a small tie-breaker (exactly conformation's own modifier pattern -
+ * conformationGeneticValue below), clamped to the horse's own breed's ability window. This replaces
+ * the old `potential * 5 + noise` formula (geneticValue, removed - slice 0029 §5 step 7: "geneticValue
+ * ... then has no callers left and should go").
+ *
+ * `window` is null for a breed with no ability_ranges at all, or no window for this particular trait
+ * - "still generates, not judged" (§7 test 8): the raw value is still clamped to 1..99 but not to any
+ * breed bound. Enforced HERE, at expression, on every read - not only once at generation time (§2.2).
+ */
+export function abilityGeneticValue(genotype: Genotype, trait: TraitCode, noise: number, window: AbilityWindow | null, modifierStep: number): number {
+  const [locus1Code, locus2Code] = ABILITY_LOCUS_CODES[trait];
+  const p1 = getMendelianPair(genotype, locus1Code);
+  const p2 = getMendelianPair(genotype, locus2Code);
+  const mean = (Number(p1[0]) + Number(p1[1]) + Number(p2[0]) + Number(p2[1])) / 4;
+  const modifier = (potential(genotype, trait) - 10) * modifierStep;
+  const clamped = clamp1to99(mean + modifier + noise);
+  if (!window) return clamped;
+  return Math.min(window.ceiling, Math.max(window.floor, clamped));
 }
 
 /**
@@ -107,6 +123,11 @@ export interface RealizationConfig {
    * see conformationValues below), but kept on this one shared interface rather than split, since
    * abilityValues is the only remaining caller of realization() and this interface is its config. */
   conformation_modifier_step: number;
+  /** Slice 0029 §2.3: the ability counterpart of conformation_modifier_step above, for
+   * abilityGeneticValue's own polygenic tie-breaker. A separate key (not the same one reused) - the
+   * two traits' modifier weights are retuned independently, same reasoning as ability_noise_sd being
+   * split off conformation_noise_sd (migration 0179). */
+  ability_modifier_step: number;
 }
 
 /** §4.3. trainingFactor/careFactor default to 1.0 - not built yet (§3), wired in without changing
@@ -172,16 +193,28 @@ export interface AbilityValue {
   expressed: number;
 }
 
-/** Slice 0012 §7.1: the five ability values a discipline scorer reads, computed through the exact
- * same potential -> geneticValue -> realization -> expressedValue pipeline conformationValues
- * uses, with anchorFor's 0 for a higher_better trait doing the real work: expressed = geneticValue
- * x realization, so a young horse is straightforwardly worse rather than pulled toward a midpoint
- * the way a bidirectional conformation trait is. Never asked for CONFORMATION_TRAITS or fertility -
- * see ABILITY_TRAITS. */
-export function abilityValues(genotype: Genotype, noise: NoiseByTrait, ageYears: number, coi: number, config: RealizationConfig): AbilityValue[] {
+/** Slice 0012 §7.1, formula replaced by slice 0029 §2.3: the five ability values a discipline scorer
+ * reads, computed through abilityGeneticValue -> realization -> expressedValue, with anchorFor's 0
+ * for a higher_better trait doing the real work: expressed = geneticValue x realization, so a young
+ * horse is straightforwardly worse rather than pulled toward a midpoint the way a bidirectional
+ * conformation trait is. Never asked for CONFORMATION_TRAITS or fertility - see ABILITY_TRAITS.
+ *
+ * `ranges` is the horse's own breed's live ability_ranges, already parsed by the caller
+ * (abilityRange.ts's parseAbilityRanges) - never the class snapshot, same "which standard?" answer
+ * conformationValues gives for ideal_vector (§2.3's own "the horse's own breed's LIVE ideal_vector,
+ * never... the class row"). A breed with no ability_ranges parses to {}, which windowFor reads as
+ * "no window for any trait" - every trait then computes unclamped, "still generates, not judged". */
+export function abilityValues(
+  genotype: Genotype,
+  noise: NoiseByTrait,
+  ageYears: number,
+  coi: number,
+  config: RealizationConfig,
+  ranges: AbilityRanges
+): AbilityValue[] {
   const realizationVal = realization(ageYears, coi, config);
   return ABILITY_TRAITS.map((trait) => {
-    const gv = geneticValue(genotype, trait, noise[trait]);
+    const gv = abilityGeneticValue(genotype, trait, noise[trait], windowFor(ranges, trait), config.ability_modifier_step);
     return { code: trait, expressed: expressedValue(gv, realizationVal, anchorFor(trait)) };
   });
 }

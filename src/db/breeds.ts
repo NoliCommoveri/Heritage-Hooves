@@ -33,6 +33,14 @@ export interface BreedRow {
    * Null means no opinion (every discipline reads 1.0). Parse with src/engines/breeds/identity.ts's
    * parseDisciplineAptitudes. */
   discipline_aptitudes: string | null;
+  /** Migration 0187. JSON, { v: 1, traits: { <ability trait code>: {floor, ceiling} } }, or null.
+   * Slice 0029 §2.2: the floor/ceiling an ability trait's expressed value is clamped to for this
+   * breed, and (via src/engines/breeds/abilityRange.ts's ratchetEligibleTraits) which three of the
+   * five ability traits this breed can ever ratchet toward. Null means no window - a horse of this
+   * breed still generates and expresses (unclamped), it is simply not judged against a bound.
+   * Replaces ability_bias above (migrations 0141/0142, zeroed by migration 0192) entirely. Parse
+   * with abilityRange.ts's parseAbilityRanges. */
+  ability_ranges: string | null;
 }
 
 export interface LocusRow {

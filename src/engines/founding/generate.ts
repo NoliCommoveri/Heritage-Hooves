@@ -9,6 +9,7 @@ import { ROBUSTNESS_TRAITS, CONFORMATION_TRAITS } from '../conformation/traits';
 import { biasedOneChance, type AbilityBias } from '../breeds/identity';
 import type { IdealVector } from '../showing/score';
 import { dealForBand, applySpecialistUpgrade, DEFAULT_PAIR_SPECS, TYPE_LOCUS_CODE } from '../conformation/typeGene';
+import { ABILITY_LOCUS_CODES } from '../ability/gene';
 import type { AllelePool } from './pool';
 
 const TRAIT_STRING_LENGTH = LOCI_PER_TRAIT * 2;
@@ -134,10 +135,18 @@ const SPECIALIST_OFFSETS = [-1, 0, 1];
  * `--engine proposed` bench exactly. */
 const CONFORMATION_MODIFIER_ONE_CHANCE = 0.5;
 
-/** The five type-gene loci, as a lookup set - see the "founding pool missing locus" skip above and
- * pool.ts's own POOL_EXEMPT_LOCI (the same exemption, restated because pool.ts's caller and this
- * one are different code paths that both iterate LOCI directly). */
-const TYPE_GENE_LOCUS_CODES = new Set(Object.values(TYPE_LOCUS_CODE));
+/** The five conformation type loci plus the ten ability loci, as a lookup set - see the "founding
+ * pool missing locus" skip above and pool.ts's own POOL_EXEMPT_LOCI (the same exemption, restated
+ * because pool.ts's caller and this one are different code paths that both iterate LOCI directly).
+ *
+ * Slice 0029: the ten ability loci (ST1..AG2) are skipped here too, for the same reason - they are
+ * never drawn from the population-frequency pool. Unlike the five conformation loci, this file does
+ * not yet DEAL them from the breed's ability_ranges (src/engines/ability/gene.ts's
+ * dealAbilityForBand) - that wiring is a later step (§5 step 8); until it lands, every ability locus
+ * is simply left unset here, which the missing-locus rule reads as homozygous wildtype (50, the
+ * ladder's own middle rung) - the same safe, neutral fallback a breed with no ability_ranges at all
+ * produces. */
+const TYPE_GENE_LOCUS_CODES = new Set([...Object.values(TYPE_LOCUS_CODE), ...Object.values(ABILITY_LOCUS_CODES).flat()]);
 
 function clampPotential(value: number): number {
   return Math.max(0, Math.min(TRAIT_STRING_LENGTH, value));
