@@ -9,6 +9,7 @@
 
 import { LOCI } from '../genetics/loci';
 import { TYPE_LOCUS_CODE } from '../conformation/typeGene';
+import { ABILITY_LOCUS_CODES } from '../ability/gene';
 
 /** Locus code -> {allele: frequency}. Frequencies for a locus sum to 1.0. */
 export type AllelePool = Record<string, Record<string, number>>;
@@ -17,8 +18,12 @@ export type AllelePool = Record<string, Record<string, number>>;
  * exception to "a pool must list every locus" - they are never drawn from a founding_allele_pool at
  * all (generateCandidate deals them from the breed's ideal_vector instead, via typeGene.ts's
  * dealForBand). Exempted explicitly, by code, rather than by loosening the loop below, so a missing
- * COLOUR locus still throws exactly as before. */
-const POOL_EXEMPT_LOCI = new Set(Object.values(TYPE_LOCUS_CODE));
+ * COLOUR locus still throws exactly as before.
+ *
+ * Slice 0029 §2.3/§5 step 4: the ten ability loci (ST1/ST2/JS1/JS2/SP1/SP2/TR1/TR2/AG1/AG2) are the
+ * same kind of exception, for the same reason - they are dealt from the breed's own ability_ranges
+ * window (src/engines/ability/gene.ts's dealAbilityForBand), never from a population-frequency pool. */
+const POOL_EXEMPT_LOCI = new Set([...Object.values(TYPE_LOCUS_CODE), ...Object.values(ABILITY_LOCUS_CODES).flat()]);
 
 export function parseAllelePool(json: string): AllelePool {
   const parsed = JSON.parse(json) as AllelePool;

@@ -5,11 +5,13 @@ import { parseAllelePool } from '../../src/engines/founding/pool';
 import { TRAITS, LOCI_PER_TRAIT, type TraitCode } from '../../src/engines/genetics/polygenic';
 import { TRAIT_CATEGORY, TRAIT_DIRECTION, CONFORMATION_TRAITS, ABILITY_TRAITS } from '../../src/engines/conformation/traits';
 import { TYPE_LOCUS_CODE } from '../../src/engines/conformation/typeGene';
+import { ABILITY_LOCUS_CODES } from '../../src/engines/ability/gene';
 
-// Slice 0028 §2.5/pool.ts's own POOL_EXEMPT_LOCI: the five type-gene loci are dealt from a breed's
-// ideal_vector, never drawn from a founding_allele_pool - restated here rather than imported, since
-// pool.ts's own set is intentionally not exported (nothing outside parseAllelePool should need it).
-const TYPE_GENE_LOCUS_CODES = new Set(Object.values(TYPE_LOCUS_CODE));
+// Slice 0028 §2.5/slice 0029 §2.3, pool.ts's own POOL_EXEMPT_LOCI: the five conformation type loci
+// and the ten ability loci are dealt from a breed's ideal_vector/ability_ranges, never drawn from a
+// founding_allele_pool - restated here rather than imported, since pool.ts's own set is
+// intentionally not exported (nothing outside parseAllelePool should need it).
+const TYPE_GENE_LOCUS_CODES = new Set([...Object.values(TYPE_LOCUS_CODE), ...Object.values(ABILITY_LOCUS_CODES).flat()]);
 
 // The test CLAUDE.md §8/§11 asks for: the engine's LOCI constant is the source of truth for
 // iteration order and reproducibility (loci.ts), but a player-facing operator might reword
@@ -26,6 +28,7 @@ describe('LOCI vs the seed migrations (0015 + 0050)', () => {
       '0113_seed_colour_pattern_loci.sql',
       '0145_seed_breed_disease_loci.sql',
       '0186_seed_type_gene_loci.sql',
+      '0189_seed_ability_gene_loci.sql',
     ];
     const rowPattern = /\('([A-Z0-9]+)',\s*'[^']*',\s*'[^']*',\s*'[^']*',\s*'(\[[^\]]*\])'/g;
     const seeded: { code: string; alleles: string[] }[] = [];

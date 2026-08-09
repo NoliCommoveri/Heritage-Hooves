@@ -12,6 +12,7 @@ import { checkEligibility, isRecoveringFromGelding, type EligibilityReason, type
 import { scoreEntry, parseIdealVector, parseJudgeWeights } from '../engines/showing/score';
 import { scoreAbilityEntry, parseAbilityWeights } from '../engines/showing/abilityScore';
 import { parseDisciplineAptitudes, aptitudeFor } from '../engines/breeds/identity';
+import { parseAbilityRanges } from '../engines/breeds/abilityRange';
 import { assignPlacings } from '../engines/showing/placing';
 import { noiseForEntry, geldingAdjustedNoise } from '../engines/showing/noise';
 import { conformationValues, abilityValues, noiseFor, type RealizationConfig } from '../engines/conformation/model';
@@ -719,8 +720,10 @@ export async function backfillHistoricalRanks(env: Env, config: Config): Promise
 
 /** Slice 0012 §7.1/§8.2 (widened by slice 0025 stage 3): branches on the class's own class_type -
  * conformationValues for a breed_conformation or young_conformation class, abilityValues for a
- * discipline or ability_test one. Both go through the identical potential -> geneticValue ->
- * realization -> expressedValue pipeline; only which trait list gets mapped differs. */
+ * discipline or ability_test one. Ability's own genetic value is now abilityGeneticValue (slice 0029
+ * §2.3, replacing the old potential * 5 + noise formula) but the two still share the same
+ * realization -> expressedValue pipeline; only which trait list and which genetic-value formula gets
+ * used differs. */
 export function classUsesAbilityScoring(classType: ShowClassRow['class_type']): boolean {
   return classType === 'discipline' || classType === 'ability_test';
 }
@@ -739,11 +742,12 @@ function expressedTraitsForClass(
   const genotype = parseGenotype(horse.genotype);
   const ageYears = (gameDay - horse.born_game_day) / gameDaysPerYear;
   const noise = noiseFor(horse.rng_seed, horse.environmental_noise);
+  const breed = horse.breed_id !== null ? breedById.get(horse.breed_id) : undefined;
   let values;
   if (classUsesAbilityScoring(classType)) {
-    values = abilityValues(genotype, noise, ageYears, horse.coi, config);
+    const ranges = breed?.ability_ranges ? parseAbilityRanges(breed.ability_ranges) : {};
+    values = abilityValues(genotype, noise, ageYears, horse.coi, config, ranges);
   } else {
-    const breed = horse.breed_id !== null ? breedById.get(horse.breed_id) : undefined;
     const ideal = breed?.ideal_vector ? parseIdealVector(breed.ideal_vector) : null;
     values = conformationValues(genotype, noise, config, ideal);
   }

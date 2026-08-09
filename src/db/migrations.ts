@@ -184,6 +184,12 @@ import m0183 from '../../migrations/0183_prenatal_care.sql';
 import m0184 from '../../migrations/0184_npc_prenatal_care_and_tested_share.sql';
 import m0185 from '../../migrations/0185_ledger_add_prenatal_care_kind.sql';
 import m0186 from '../../migrations/0186_seed_type_gene_loci.sql';
+import m0187 from '../../migrations/0187_breeds_ability_ranges.sql';
+import m0188 from '../../migrations/0188_seed_breed_ability_ranges.sql';
+import m0189 from '../../migrations/0189_seed_ability_gene_loci.sql';
+import m0190 from '../../migrations/0190_quality_bands_ability_specs.sql';
+import m0191 from '../../migrations/0191_ability_modifier_ratchet_and_noise.sql';
+import m0192 from '../../migrations/0192_zero_ability_bias.sql';
 
 export interface MigrationFile {
   name: string;
@@ -384,6 +390,12 @@ export const MIGRATIONS: MigrationFile[] = [
   { name: '0184_npc_prenatal_care_and_tested_share.sql', sql: m0184 },
   { name: '0185_ledger_add_prenatal_care_kind.sql', sql: m0185 },
   { name: '0186_seed_type_gene_loci.sql', sql: m0186 },
+  { name: '0187_breeds_ability_ranges.sql', sql: m0187 },
+  { name: '0188_seed_breed_ability_ranges.sql', sql: m0188 },
+  { name: '0189_seed_ability_gene_loci.sql', sql: m0189 },
+  { name: '0190_quality_bands_ability_specs.sql', sql: m0190 },
+  { name: '0191_ability_modifier_ratchet_and_noise.sql', sql: m0191 },
+  { name: '0192_zero_ability_bias.sql', sql: m0192 },
 ];
 
 const MIGRATIONS_TABLE = 'd1_migrations';

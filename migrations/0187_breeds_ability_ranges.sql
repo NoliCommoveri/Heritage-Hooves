@@ -1,0 +1,22 @@
+-- Slice 0029 §2.2, migration 1 of 6: a breed's ability floor/ceiling window - the unidirectional
+-- counterpart to breeds.ideal_vector. Nullable, the ideal_vector precedent (migration 0034), not a
+-- CHECK-forced rebuild.
+--
+-- Shape:
+--   {"v":1,"traits":{"stamina":{"floor":54,"ceiling":94}, "jump_scope":{"floor":10,"ceiling":50},
+--                     "speed":{...}, "trainability":{...}, "agility":{...}}}
+--
+-- Every floor and ceiling sits on the existing 25-rung type-gene ladder (TYPE_GENE_RUNG_BASE=2,
+-- TYPE_GENE_RUNG_STEP=4, so every legal value is ≡ 2 mod 4 - src/engines/conformation/typeGene.ts).
+--
+-- Enforced at EXPRESSION, not only at generation: a horse's ability genetic value is clamped into
+-- its own breed's window every time it is computed (src/engines/conformation/model.ts's
+-- abilityGeneticValue), not just once when a founding deal ran. The horse's own REGISTRY breed
+-- decides which window applies (CLAUDE.md §12: breed_id names the registry a horse competes under,
+-- not its ancestry) - the only reading that cannot be gamed by laundering a cross's alleles into a
+-- foal registered under a narrower-windowed breed.
+--
+-- This replaces breeds.ability_bias (migrations 0141/0142) entirely - a probability nudge and a hard
+-- bound are two answers to the same question, and the bound is the better one. ability_bias is
+-- zeroed, not dropped, by a later migration in this batch (0192) - see that file's own comment.
+ALTER TABLE breeds ADD COLUMN ability_ranges TEXT;

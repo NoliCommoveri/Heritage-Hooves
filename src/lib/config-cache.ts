@@ -11,6 +11,7 @@ import { nowUtcSeconds } from './time';
 import type { FeedLevelsConfig } from '../engines/care/modifier';
 import type { PatternPenetrance } from '../engines/genetics/expression';
 import type { ShowRank } from '../engines/showing/eligibility';
+import type { AbilityPairSpec } from '../engines/ability/gene';
 
 export interface ConfigValues {
   display_timezone: string;
@@ -74,8 +75,14 @@ export interface ConfigValues {
    * "dealt, not drawn") plus the ability-only polygenic chance (renamed from a single shared
    * polygenic_one_chance - see generate.ts's own abilityOneChance comment for why the split was
    * forced rather than cosmetic). `pairs` is read by typeGene.ts's dealForBand; do not widen a
-   * bucket index past 3 (alleleBuckets().length - 1) without re-checking REACH_RUNGS. */
-  quality_bands: Record<string, { pairs: [number, number][]; ability_one_chance: number }>;
+   * bucket index past 3 (alleleBuckets().length - 1) without re-checking REACH_RUNGS.
+   *
+   * `ability_specs` (slice 0029 §2.4, migration 0190) is the ability counterpart of `pairs` - five
+   * four-bucket-index specs, read by src/engines/ability/gene.ts's dealAbilityForBand. A bucket
+   * index here is NOT the same scale as a conformation bucket index (ability buckets are three rungs
+   * wide and truncated at the breed's own window height, not REACH_RUNGS) - do not widen past 3
+   * without re-checking abilityAlleleBuckets. */
+  quality_bands: Record<string, { pairs: [number, number][]; ability_one_chance: number; ability_specs: AbilityPairSpec[] }>;
   /** Migration 0181: the consignment dealer's own band, split off founding_quality_band so the two
    * can be retuned independently - 'mid' (§2.6: "the consignment dealer's... working band"). Amendment
    * 0017a §5.8 had the dealer read quality_bands.mid directly by a hardcoded literal; this replaces
@@ -92,13 +99,31 @@ export interface ConfigValues {
   conformation_noise_sd: number;
   /** Slice 0028 §4 rule 6, migration 0179: ability traits' own noise SD, split off
    * conformation_noise_sd so dropping the conformation number (6 -> 0.5) does not silently tighten
-   * every discipline class's noise too. Same value (6) conformation_noise_sd held before this slice. */
+   * every discipline class's noise too. Moved from 6 to 1 by slice 0029 §3/migration 0191 - birth
+   * noise was ~40% of all ability variance, rolled once, permanent and invisible; show_noise_sd (5)
+   * already supplies day-to-day drama at the point it belongs, applied after the window clamp. */
   ability_noise_sd: number;
   /** Slice 0028 §2.3, migration 0179: the +/-1.0-range modifier step multiplied against a
    * conformation trait's (potential - 10) polygenic count. Structural in spirit (moving it changes
    * what "the tie-breaker" means) but kept live, like every other conformation number here, so the
    * operator can retune it from /admin/config with no deploy. */
   conformation_modifier_step: number;
+  /** Slice 0029 §2.3, migration 0191: the ability counterpart of conformation_modifier_step - the
+   * demoted 20-bit polygenic block's weight in abilityGeneticValue's tie-breaker. A separate key, not
+   * a reuse, so the two can be retuned independently. */
+  ability_modifier_step: number;
+  /** Slice 0029 §2.5, migration 0191, ratchet rule replaced by the addendum "the ratchet's
+   * allele-selection rule" (2026-08-08): rungs the guaranteed worst-allele move is worth on a
+   * ratchet-eligible ability trait. Read by src/engines/ability/gene.ts's
+   * applyAbilityBaselineRatchet/applyAbilityCareRatchet. */
+  ability_ratchet_worst_rungs: number;
+  /** The addendum's second half: the number of independent, with-replacement 1-rung draws from an
+   * ability trait's non-worst three alleles (including best), added on top of the guaranteed worst
+   * move above. Total rungs per ratchet event is worst_rungs + random_draws. Retires the single
+   * ability_ratchet_rungs scalar §9.3 of the parent slice resolved at 2 - that number was never
+   * seeded (this slice was "specified, not built" when the addendum landed), so there is no old key
+   * to migrate away from. */
+  ability_ratchet_random_draws: number;
   /** Slice 0028 §5 step 10, migration 0179. The conformation panel's price - one panel per horse
    * (§9 open question 2, decided: priced low on purpose, see §3.4/§3.5's "the market pays +2
    * generations if a child tests"). Read live, at the point of purchase, same as genotype_test_cost. */
