@@ -190,6 +190,8 @@ import m0189 from '../../migrations/0189_seed_ability_gene_loci.sql';
 import m0190 from '../../migrations/0190_quality_bands_ability_specs.sql';
 import m0191 from '../../migrations/0191_ability_modifier_ratchet_and_noise.sql';
 import m0192 from '../../migrations/0192_zero_ability_bias.sql';
+import m0193 from '../../migrations/0193_seed_discipline_eventing.sql';
+import m0194 from '../../migrations/0194_config_show_discipline_classes_per_show_eventing.sql';
 
 export interface MigrationFile {
   name: string;
@@ -396,6 +398,8 @@ export const MIGRATIONS: MigrationFile[] = [
   { name: '0190_quality_bands_ability_specs.sql', sql: m0190 },
   { name: '0191_ability_modifier_ratchet_and_noise.sql', sql: m0191 },
   { name: '0192_zero_ability_bias.sql', sql: m0192 },
+  { name: '0193_seed_discipline_eventing.sql', sql: m0193 },
+  { name: '0194_config_show_discipline_classes_per_show_eventing.sql', sql: m0194 },
 ];
 
 const MIGRATIONS_TABLE = 'd1_migrations';
