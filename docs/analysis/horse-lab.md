@@ -110,20 +110,21 @@ otherwise:
 
 If an idea needs one of those moved, that is a conversation and then a slice, not a flag.
 
-## Training — built 2026-08-09 (migrations 0197-0201)
+## Training — built 2026-08-09 (migrations 0197-0201); engine import cleanup 2026-08-10
 
 Slice 0027 landed in two sessions: phase 1 (data, engine, scoring) and phase 2 (workload, appraisal,
 the two screens). `docs/analysis/lab/training.mts` still carries a copy of the slice's proposed
-numbers and its own copy of the engine's shape, but the numbers half is now **inert** —
-`ensureTrainingTracks` only injects its copy when config has no `training_tracks` row, and the real
-migration always seeds one, so every command already reads the shipped config. A training number out
-of this lab is therefore a real measurement, exactly like everything else here: the real genetics,
-the real breeds, the real judges, the real scorers, the real noise, and now the real training tracks.
+numbers, but that half is now **inert** — `ensureTrainingTracks` only injects its copy when config
+has no `training_tracks` row, and the real migration always seeds one, so every command already
+reads the shipped config. A training number out of this lab is therefore a real measurement, exactly
+like everything else here: the real genetics, the real breeds, the real judges, the real scorers, the
+real noise, and now the real training tracks.
 
-Owed, not done: the engine half of that file (`trainingProgrammeForClass` / `trackOf` /
-`trainingFactorFor`) is still a hand-kept copy of `src/engines/training/programmes.ts` and
-`factor.ts` rather than an import of them - a one-line-per-import cleanup, see that file's own
-header.
+The engine half of that file (`trainingProgrammeForClass` / `trackOf` / `trainingFactorFor` /
+`trainingWordFor`) no longer carries a copy either — as of 2026-08-10 the four functions delegate to
+`src/engines/training/programmes.ts` and `factor.ts` directly through a thin adapter (the lab's own
+`ClassKind` and `values` config bag against the engine's `ShowClassType` and `TrainingTracksConfig`),
+so a training number out of this lab now runs the exact code the game ships.
 
 ### What you can ask it
 

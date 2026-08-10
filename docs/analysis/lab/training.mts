@@ -2,38 +2,25 @@
 // and factor.ts). This file's own numbers are now INERT: ensureTrainingTracks (below) only injects
 // DEFAULT_TRAINING_TRACKS when config has no `training_tracks` row, and the real migration always
 // seeds one, so every command already reads the shipped config through the ordinary --set path with
-// no help from this file. It is kept rather than deleted because the SHAPE functions
-// (trainingProgrammeForClass / trackOf / trainingFactorFor / trainingWordFor) are still a hand-kept
-// copy of src/engines/training/programmes.ts and factor.ts rather than an import of them - doing
-// that swap is real, low-risk cleanup owed to a future session (see point 2 below), not done here
-// because phase 2 asked for a measurement pass, not a lab refactor.
+// no help from this file.
+//
+// 2026-08-10: the SHAPE half of the file is no longer a hand-kept copy. trainingProgrammeForClass,
+// trackOf, trainingFactorFor and trainingWordFor now delegate to src/engines/training/programmes.ts
+// and factor.ts directly (imported below with an `engine` prefix) - what's left here is the thin
+// adaptation between the lab's own vocabulary (ClassKind, a flat `values: Record<string, any>`
+// config bag) and the real engine's (ShowClassType, a TrainingTracksConfig object), not a second
+// copy of the logic. A training number out of this lab now runs the exact judging code the game
+// ships, not a parallel implementation of it.
 //
 // ------------------------------------------------------------------------------------------
 // WHY THIS FILE EXISTS AT ALL, GIVEN THE LAB'S OWN RULE THAT IT COPIES NOTHING
 //
 // horse-lab's whole claim is that it imports the real engines and applies the real migrations, so
-// it cannot go stale the way breeding-lab.mjs did. Training breaks that in one place and one place
-// only: there is no src/engines/training/ yet and no `training_tracks` row in config, because the
-// slice that creates both has not been built. Slice 0027 §10.3 asks the lab for exactly this
-// addition anyway, and §11.2 cannot be answered without it - the point of measuring is to settle
-// the numbers BEFORE they are committed to a migration.
-//
-// So this file carries two things, and it is worth being precise about which is which:
-//
-//   1. THE NUMBERS (DEFAULT_TRAINING_TRACKS). A copy of slice 0027 §2.2's proposed config blob.
-//      This copy is used ONLY while config has no `training_tracks` key. The moment migration 0201
-//      seeds one, ensureTrainingTracks stops injecting and every command reads the real row - no
-//      edit here. That is the drift guard: this copy expires by itself.
-//
-//   2. THE SHAPE (trainingProgrammeForClass / trackOf / trainingFactorFor). A copy of §2.1 and
-//      §2.2's engine, which now ALSO exists as src/engines/training/programmes.ts and factor.ts.
-//      Still owed: DELETE those three functions here and import them instead - they are
-//      deliberately written with the same names and the same signatures so that is a one-line
-//      change per import, and the slice's own tests (§9 tests 1, 2, 21) already cover them.
-//
-// Point 1 is resolved (the numbers below are inert - see the top of this header). Point 2 is not;
-// a training number out of this lab is a real measurement of the shipped game either way, because
-// it is read through the real config row, not through the copy below.
+// it cannot go stale the way breeding-lab.mjs did. Training used to break that in one place: before
+// migration 0201 there was no `training_tracks` row in config, so this file carried a copy of slice
+// 0027 §2.2's proposed numbers as a stand-in (DEFAULT_TRAINING_TRACKS). That copy is now inert - see
+// the top of this header - and stays only as the fallback ensureTrainingTracks uses if config is
+// ever migrated without that row. The SHAPE (the four functions above) no longer has a copy at all.
 // ------------------------------------------------------------------------------------------
 //
 // WHAT THIS FILE DOES NOT MODEL, deliberately, matching the lab's own scope note:
@@ -55,6 +42,16 @@
 // `npc_level` change who wins a class, and those are the two the lab measures.
 
 import type { ClassKind } from './shows.mts';
+import {
+  trainingProgrammeForClass as engineTrainingProgrammeForClass,
+  trackOf as engineTrackOf,
+  type ShowClassType,
+} from '../../../src/engines/training/programmes';
+import {
+  trainingFactorFor as engineTrainingFactorFor,
+  trainingWordFor as engineTrainingWordFor,
+  type TrainingTracksConfig,
+} from '../../../src/engines/training/factor';
 
 export type TrackName = 'groundwork' | 'in_saddle';
 
@@ -136,14 +133,16 @@ export function ensureTrainingTracks(values: Record<string, any>): boolean {
  * looks up 'saddle:dressage', finds no row, and is judged Untrained. No branch, no check.
  */
 export function trainingProgrammeForClass(kind: ClassKind, disciplineCode?: string): string | null {
-  if (kind === 'conformation') return 'groundwork';
-  if (kind === 'discipline') return `saddle:${String(disciplineCode)}`;
-  return null; // ability_test
+  // The lab's ClassKind has one conformation kind where the real game has two (breed_conformation
+  // and young_conformation) - the engine treats them identically (both -> 'groundwork'), so either
+  // is a faithful stand-in; 'breed_conformation' is arbitrary, not a modelling choice.
+  const classType: ShowClassType = kind === 'conformation' ? 'breed_conformation' : kind === 'discipline' ? 'discipline' : 'ability_test';
+  return engineTrainingProgrammeForClass(classType, disciplineCode ?? null);
 }
 
 /** The track is the prefix and nothing else - §2.1's reason for a prefixed key over a second column. */
 export function trackOf(programmeCode: string): TrackName {
-  return programmeCode === 'groundwork' ? 'groundwork' : 'in_saddle';
+  return engineTrackOf(programmeCode);
 }
 
 export function trackConfig(values: Record<string, any>, track: TrackName): TrainingTrack {
@@ -159,21 +158,22 @@ export function topLevel(values: Record<string, any>, track: TrackName): number 
 }
 
 /**
- * §2.2's engine, which will become src/engines/training/factor.ts. It takes a PROGRAMME CODE and not
- * a bare level, on purpose: a level-only signature is how the two tracks would quietly merge back
- * into one (slice 0027 §9 test 21 exists to stop exactly that).
+ * src/engines/training/factor.ts's trainingFactorFor, via a thin adapter. It takes a PROGRAMME CODE
+ * and not a bare level, on purpose: a level-only signature is how the two tracks would quietly merge
+ * back into one (slice 0027 §9 test 21 exists to stop exactly that).
  *
  * An out-of-range level clamps to the last entry rather than throwing - feedLevelDefinition's own
  * forgiveness, so a stored level that outlives a shortened ladder never breaks a judging.
  */
 export function trainingFactorFor(programmeCode: string, level: number, values: Record<string, any>): number {
-  const factors = trackConfig(values, trackOf(programmeCode)).factors;
-  return factors[Math.max(0, Math.min(factors.length - 1, Math.round(level)))];
+  // The engine clamps but does not round (a stored level is always an integer); the lab still rounds
+  // here so a fractional --training/--field-training typed on the command line degrades gracefully
+  // rather than falling through the engine's array-index lookup as undefined.
+  return engineTrainingFactorFor(programmeCode, Math.round(level), values.training_tracks as TrainingTracksConfig);
 }
 
 export function trainingWordFor(programmeCode: string, level: number, values: Record<string, any>): string {
-  const words = trackConfig(values, trackOf(programmeCode)).words;
-  return words[Math.max(0, Math.min(words.length - 1, Math.round(level)))];
+  return engineTrainingWordFor(programmeCode, Math.round(level), values.training_tracks as TrainingTracksConfig);
 }
 
 /**
