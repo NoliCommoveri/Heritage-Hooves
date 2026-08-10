@@ -1,5 +1,12 @@
-// TRAINING (slice 0027) - the one part of this lab that is NOT yet imported from src/, because
-// slice 0027 is specified and not built. Read this header before trusting a number out of it.
+// TRAINING (slice 0027) - built 2026-08-09 (migrations 0197-0201; src/engines/training/programmes.ts
+// and factor.ts). This file's own numbers are now INERT: ensureTrainingTracks (below) only injects
+// DEFAULT_TRAINING_TRACKS when config has no `training_tracks` row, and the real migration always
+// seeds one, so every command already reads the shipped config through the ordinary --set path with
+// no help from this file. It is kept rather than deleted because the SHAPE functions
+// (trainingProgrammeForClass / trackOf / trainingFactorFor / trainingWordFor) are still a hand-kept
+// copy of src/engines/training/programmes.ts and factor.ts rather than an import of them - doing
+// that swap is real, low-risk cleanup owed to a future session (see point 2 below), not done here
+// because phase 2 asked for a measurement pass, not a lab refactor.
 //
 // ------------------------------------------------------------------------------------------
 // WHY THIS FILE EXISTS AT ALL, GIVEN THE LAB'S OWN RULE THAT IT COPIES NOTHING
@@ -19,13 +26,14 @@
 //      edit here. That is the drift guard: this copy expires by itself.
 //
 //   2. THE SHAPE (trainingProgrammeForClass / trackOf / trainingFactorFor). A copy of §2.1 and
-//      §2.2's engine, which will land as src/engines/training/programmes.ts and factor.ts. When it
-//      does, DELETE those three functions here and import them instead - they are deliberately
-//      written with the same names and the same signatures so that is a one-line change per import,
-//      and the slice's own tests (§9 tests 1, 2, 21) then cover them.
+//      §2.2's engine, which now ALSO exists as src/engines/training/programmes.ts and factor.ts.
+//      Still owed: DELETE those three functions here and import them instead - they are
+//      deliberately written with the same names and the same signatures so that is a one-line
+//      change per import, and the slice's own tests (§9 tests 1, 2, 21) already cover them.
 //
-// Until then, treat a number out of the training commands as "what the game WOULD do if slice 0027
-// were built as specified", which is the question being asked.
+// Point 1 is resolved (the numbers below are inert - see the top of this header). Point 2 is not;
+// a training number out of this lab is a real measurement of the shipped game either way, because
+// it is read through the real config row, not through the copy below.
 // ------------------------------------------------------------------------------------------
 //
 // WHAT THIS FILE DOES NOT MODEL, deliberately, matching the lab's own scope note:

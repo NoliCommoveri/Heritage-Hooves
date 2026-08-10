@@ -17,6 +17,8 @@ import type { Rng } from '../../lib/rng';
 // difficulty.ts imports OutcomeTable from here as a *type only*, so this is a one-way runtime
 // dependency, not a cycle.
 import { scaleBadOutcomes } from './difficulty';
+import { trackOf } from '../training/programmes';
+import type { TrainingTracksConfig } from '../training/factor';
 
 export interface OutcomeTable {
   resolved: number;
@@ -73,6 +75,32 @@ export interface OnsetInputs {
 
 function clamp01(x: number): number {
   return Math.min(1, Math.max(0, x));
+}
+
+/**
+ * Slice 0027 §5.1: "workload finally means training". Show entries plus training load, both in the
+ * same trailing window, normalised against workload_ceiling_entries - replacing slice 0020's
+ * show-entries-only stand-in, which flagged itself for this the day training landed.
+ *
+ * `trainingRows` is every training_programmes row overlapping the window (the caller's own
+ * started_game_day <= gameDay AND due_game_day >= windowStart query) - a completed programme still
+ * counts for the rest of the window its due_game_day falls inside, and sessions_done is never reset
+ * off the row after completion. Each row adds its own track's workload_programme once, flat, plus
+ * workload_session per session actually banked - "teaching a horse to tie is not schooling it over
+ * fences" (§5.1), which is why the two tracks carry separate weights rather than one shared number.
+ */
+export function workloadFactorFor(
+  entryCount: number,
+  trainingRows: { programme_code: string; sessions_done: number }[],
+  trainingTracks: TrainingTracksConfig,
+  ceilingEntries: number
+): number {
+  let load = entryCount;
+  for (const row of trainingRows) {
+    const track = trainingTracks[trackOf(row.programme_code)];
+    load += track.workload_programme + row.sessions_done * track.workload_session;
+  }
+  return clamp01(load / Math.max(1, ceilingEntries));
 }
 
 /**

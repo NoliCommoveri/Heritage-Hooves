@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { onsetProbability, rollOutcome, parseIncidentRiskModel, type IncidentRiskModel, type OnsetInputs } from '../../src/engines/incidents/risk';
+import { onsetProbability, rollOutcome, parseIncidentRiskModel, workloadFactorFor, type IncidentRiskModel, type OnsetInputs } from '../../src/engines/incidents/risk';
 import { makeRng } from '../../src/lib/rng';
+import type { TrainingTracksConfig } from '../../src/engines/training/factor';
 
 const CEILING = 0.02;
 
@@ -136,6 +137,44 @@ describe('rollOutcome - the cumulative distribution', () => {
       const outcome = rollOutcome(BASE_TRIGGER, i % 2 === 0, rng);
       expect(['resolved', 'manageable', 'degenerative', 'death']).toContain(outcome);
     }
+  });
+});
+
+// Slice 0027 §5.1/§9 test 12: "workloadFactor rises with an overlapping programme and rises further
+// with sessions banked."
+describe('workloadFactorFor (§5.1)', () => {
+  const TRACKS: TrainingTracksConfig = {
+    groundwork: {
+      words: [], factors: [1], programme_cost: 0, programme_game_days: 0, sessions_for_bonus_level: 5,
+      min_age_game_days: 0, npc_level: 0, market_factors: [1], workload_programme: 1, workload_session: 0.5, effectiveness_spread: 0,
+    },
+    in_saddle: {
+      words: [], factors: [1], programme_cost: 0, programme_game_days: 0, sessions_for_bonus_level: 5,
+      min_age_game_days: 0, npc_level: 0, market_factors: [1], workload_programme: 2, workload_session: 1, effectiveness_spread: 0,
+    },
+  };
+
+  it('rises with an overlapping programme, over show entries alone', () => {
+    const noProgramme = workloadFactorFor(1, [], TRACKS, 10);
+    const withProgramme = workloadFactorFor(1, [{ programme_code: 'groundwork', sessions_done: 0 }], TRACKS, 10);
+    expect(withProgramme).toBeGreaterThan(noProgramme);
+  });
+
+  it('rises further with sessions banked', () => {
+    const fewSessions = workloadFactorFor(0, [{ programme_code: 'groundwork', sessions_done: 1 }], TRACKS, 10);
+    const moreSessions = workloadFactorFor(0, [{ programme_code: 'groundwork', sessions_done: 4 }], TRACKS, 10);
+    expect(moreSessions).toBeGreaterThan(fewSessions);
+  });
+
+  it('the two tracks carry separate weights - an In-Saddle programme loads more than a Groundwork one at the same sessions_done', () => {
+    const groundwork = workloadFactorFor(0, [{ programme_code: 'groundwork', sessions_done: 2 }], TRACKS, 10);
+    const inSaddle = workloadFactorFor(0, [{ programme_code: 'saddle:dressage', sessions_done: 2 }], TRACKS, 10);
+    expect(inSaddle).toBeGreaterThan(groundwork);
+  });
+
+  it('clamps to 1 rather than exceeding it', () => {
+    const saturated = workloadFactorFor(1000, [{ programme_code: 'groundwork', sessions_done: 1000 }], TRACKS, 10);
+    expect(saturated).toBe(1);
   });
 });
 

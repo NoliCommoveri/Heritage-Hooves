@@ -93,6 +93,15 @@ function careBarnBadge(care: CareCardView | null): SafeHtml {
   return raw('');
 }
 
+/** Slice 0027 §6.2: the barn list's training badges, mirroring careBarnBadge's own weight and
+ * placement - "Session ready" (a click waiting) takes priority over the quieter "In training", the
+ * same loudest-first ordering incidentBarnBadge already established for this row. */
+function trainingBarnBadge(inTraining: boolean, sessionReady: boolean): SafeHtml {
+  if (sessionReady) return html`<span class="badge badge-success">Session ready</span>`;
+  if (inTraining) return html`<span class="badge">In training</span>`;
+  return raw('');
+}
+
 /** The location flag's barn-list marker. Neutral styling on purpose - turning a horse out is an
  * ordinary management decision, not a warning, and a child who put a horse at grass on purpose
  * should not see it flagged as if something were wrong. */
@@ -553,6 +562,11 @@ export function renderBarnList(params: {
     /** Slice 0026 §3.1: this horse's highest rank across every class_key, or undefined for a horse
      * whose highest is 'novice' (no badge - see rankBadgeHtml, src/render/shows.ts). */
     highestRank: HorseHighestRank | undefined;
+    /** Slice 0027 §6.2: a training programme is currently running for this horse, in either track. */
+    inTraining: boolean;
+    /** True only while inTraining is also true - a session is available this tick and hasn't been
+     * spent yet, and the horse is available to work (not at pasture/settling, no open incident). */
+    sessionReady: boolean;
   }[];
   feedLevels: Record<string, FeedLevelDefinition>;
   careSummary: { farrierDue: number; wellnessDue: number };
@@ -566,11 +580,11 @@ export function renderBarnList(params: {
 }): SafeHtml {
   const rows = params.horses.length
     ? params.horses.map(
-        ({ horse, description, inSeason, conformation, showSummary, visibleConditions, ageState, ageModifier, care, availability, listingPrice, hasOpenIncident, highestRank }) => html`
+        ({ horse, description, inSeason, conformation, showSummary, visibleConditions, ageState, ageModifier, care, availability, listingPrice, hasOpenIncident, highestRank, inTraining, sessionReady }) => html`
         <div class="card horse-row">
           ${barnThumbnail(horse)}
           <div>
-            <h2><a href="/horses/${String(horse.id)}">${displayNameFor(horse)}</a> ${incidentBarnBadge(hasOpenIncident)} ${inSeason ? html`<span class="badge badge-success">in season</span>` : raw('')} ${showBadge(showSummary)} ${rankBadgeHtml(highestRank)} ${healthBarnBadge(horse, visibleConditions)} ${ageStateBarnBadge(ageState)} ${ageModifierBarnBadge(ageModifier)} ${careBarnBadge(care)} ${locationBarnBadge(horse, availability)} ${listingBarnBadge(listingPrice)}</h2>
+            <h2><a href="/horses/${String(horse.id)}">${displayNameFor(horse)}</a> ${incidentBarnBadge(hasOpenIncident)} ${inSeason ? html`<span class="badge badge-success">in season</span>` : raw('')} ${showBadge(showSummary)} ${rankBadgeHtml(highestRank)} ${healthBarnBadge(horse, visibleConditions)} ${ageStateBarnBadge(ageState)} ${ageModifierBarnBadge(ageModifier)} ${careBarnBadge(care)} ${trainingBarnBadge(inTraining, sessionReady)} ${locationBarnBadge(horse, availability)} ${listingBarnBadge(listingPrice)}</h2>
             <p>${description}</p>
             <p class="muted conformation-compact">${conformationCompactLine(conformation)}</p>
           </div>
@@ -1388,6 +1402,110 @@ function rankProgressLinesHtml(rows: HorseRankProgressRow[], top3Required: numbe
   })}`;
 }
 
+/**
+ * Slice 0027 §6.1: the Training card - placed on the Shows tab ("Training exists to win classes; it
+ * belongs with the classes"). Two shapes, never both: a programme in progress shows one session
+ * button and nothing else, or two headed sections (Groundwork, In-Saddle) each with their own start
+ * control - "the separation has to be visible on the card or a child will read the two tracks as one
+ * thing" (§6.1). `canManage` hides every button for a non-owner viewer (an admin looking in) while
+ * still showing the levels - the same split careCard already draws.
+ */
+export interface TrainingCardView {
+  horseId: number;
+  canManage: boolean;
+  error?: string;
+  notice?: string;
+  inProgress: {
+    label: string;
+    daysRemaining: number;
+    sessionsDone: number;
+    sessionsForBonus: number;
+    /** null = the session button is live right now. */
+    sessionDisabledReason: string | null;
+  } | null;
+  groundwork: {
+    word: string;
+    startCost: number;
+    /** null = the Start button is live right now. */
+    blockedReason: string | null;
+  };
+  inSaddle: {
+    /** One row per enabled discipline, its own word - "Untrained" rather than blank for one with no row. */
+    rows: { name: string; word: string }[];
+    startCost: number;
+    /** Only the disciplines a fresh enrolment could actually target - enabled, and not already at
+     * this horse's top level. Empty means the button is replaced by blockedReason's own sentence. */
+    options: { code: string; name: string }[];
+    blockedReason: string | null;
+  };
+}
+
+function trainingCard(view: TrainingCardView, name: string): SafeHtml {
+  const runningBlock = view.inProgress
+    ? html`
+      <p><strong>In training &mdash; ${view.inProgress.label}.</strong> Finishes in ${String(view.inProgress.daysRemaining)} days.</p>
+      <p class="muted">${String(view.inProgress.sessionsDone)} of ${String(view.inProgress.sessionsForBonus)} sessions done. ${
+        view.inProgress.sessionsDone >= view.inProgress.sessionsForBonus
+          ? 'Enough sessions banked already - two levels when this finishes.'
+          : `${String(view.inProgress.sessionsForBonus - view.inProgress.sessionsDone)} more and ${name} gains two levels instead of one.`
+      }</p>
+      ${view.canManage
+        ? html`
+          <form method="post" action="/horses/${String(view.horseId)}/train">
+            <input type="hidden" name="action" value="session">
+            <button type="submit" ${view.inProgress.sessionDisabledReason ? raw('disabled') : raw('')}>Do a session</button>
+          </form>
+          ${view.inProgress.sessionDisabledReason ? html`<p class="muted">${view.inProgress.sessionDisabledReason}</p>` : raw('')}`
+        : raw('')}`
+    : html`
+      <div>
+        <h3>Groundwork</h3>
+        <p class="muted">Leading, tying, standing quietly. Counts in conformation classes.</p>
+        <p>${view.groundwork.word}.</p>
+        ${view.canManage
+          ? view.groundwork.blockedReason
+            ? html`<p class="muted">${view.groundwork.blockedReason}</p>`
+            : html`
+              <form method="post" action="/horses/${String(view.horseId)}/train">
+                <input type="hidden" name="action" value="start">
+                <input type="hidden" name="programme" value="groundwork">
+                <button type="submit">Start a Groundwork programme (${String(view.groundwork.startCost)} and one turn)</button>
+              </form>`
+          : raw('')}
+      </div>
+      <div>
+        <h3>In-Saddle</h3>
+        <p class="muted">Ridden work. Each discipline is trained separately.</p>
+        ${view.inSaddle.rows.length > 0
+          ? html`<p>${view.inSaddle.rows.map((r, i) => (i > 0 ? html` &middot; ${r.name} &mdash; ${r.word}` : html`${r.name} &mdash; ${r.word}`))}</p>`
+          : html`<p class="muted">No discipline is open for training right now.</p>`}
+        ${view.canManage
+          ? view.inSaddle.options.length > 0
+            ? html`
+              <form method="post" action="/horses/${String(view.horseId)}/train">
+                <input type="hidden" name="action" value="start">
+                <label>Start an In-Saddle programme in
+                  <select name="programme">
+                    ${view.inSaddle.options.map((o) => html`<option value="saddle:${o.code}">${o.name}</option>`)}
+                  </select>
+                </label>
+                <button type="submit">Start (${String(view.inSaddle.startCost)} and one turn)</button>
+              </form>`
+            : view.inSaddle.blockedReason
+              ? html`<p class="muted">${view.inSaddle.blockedReason}</p>`
+              : raw('')
+          : raw('')}
+      </div>`;
+
+  return html`
+    <div class="card">
+      <h2>Training</h2>
+      ${errorBox(view.error)}
+      ${noticeBox(view.notice)}
+      ${runningBlock}
+    </div>`;
+}
+
 function showRecordCard(params: {
   summary: HorseShowSummaryRow | null;
   resultGroups: ShowResultGroup[];
@@ -1477,6 +1595,10 @@ export function renderHorsePage(params: {
   enterShow: EnterShowInfo[];
   enterShowError?: string;
   enterShowNotice?: string;
+  /** Slice 0027 §6.1: the Training card, below the Show record on the Shows tab. Null for an ended
+   * horse - the whole card is omitted, the same way Care's is (§3.4: training does not run once a
+   * horse has left). */
+  training: TrainingCardView | null;
   /** Slice 0010 §8: the Health card's rows, already resolved to what this viewer is entitled to see. */
   health: HealthConditionDisplay[];
   /** Amendment 0017a §4.5 point 2: empty for a non-owner, non-admin viewer - the whole card omits
@@ -1754,6 +1876,7 @@ export function renderHorsePage(params: {
         enterShowNotice: params.enterShowNotice,
         horseId: h.id,
       }),
+      params.training ? trainingCard(params.training, displayNameFor(h)) : raw(''),
     ],
     market: [
       sellCard({

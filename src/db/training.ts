@@ -69,6 +69,19 @@ export async function getInProgressTrainingProgramme(env: Env, horseId: number):
   );
 }
 
+/** Phase 2 (§6.2): the barn list's "In training"/"Session ready" badges need every row's in-progress
+ * programme at once - one query for the whole barn, not one per horse (the pattern slice 0025 stage
+ * 4 §7.5a.1 already fixed for the show-entry catalogue, and slice 0026 §3.1 for highest ranks). */
+export async function getInProgressTrainingProgrammesForHorses(env: Env, horseIds: number[]): Promise<Map<number, TrainingProgrammeRow>> {
+  if (horseIds.length === 0) return new Map();
+  const placeholders = horseIds.map(() => '?').join(',');
+  const result = await env.DB
+    .prepare(`SELECT * FROM training_programmes WHERE status = 'in_progress' AND horse_id IN (${placeholders})`)
+    .bind(...horseIds)
+    .all<TrainingProgrammeRow>();
+  return new Map((result.results ?? []).map((row) => [row.horse_id, row]));
+}
+
 /**
  * §3.1's write, minus the ledger/event rows - those are built alongside it in the route, the same
  * shape horseGeldRoute builds buildGeldStatements plus its own ledger/event statements inline.
@@ -186,8 +199,9 @@ export async function recordTrainingSession(env: Env, horseId: number, tickSeq: 
 
 /** 'groundwork' -> "Groundwork"; 'saddle:jumping' -> the discipline's own display name, or the bare
  * code if it has since been disabled (getDisciplineByCode reads every discipline, not only enabled
- * ones - a label should never go blank just because the discipline was turned off after the fact). */
-async function programmeLabel(env: Env, programmeCode: ProgrammeCode): Promise<string> {
+ * ones - a label should never go blank just because the discipline was turned off after the fact).
+ * Exported for the Training card (phase 2, §6.1), which names the in-progress track the same way. */
+export async function programmeLabel(env: Env, programmeCode: ProgrammeCode): Promise<string> {
   if (programmeCode === 'groundwork') return 'Groundwork';
   const code = programmeCode.slice('saddle:'.length);
   const discipline = await getDisciplineByCode(env, code);

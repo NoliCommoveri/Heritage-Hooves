@@ -14,7 +14,7 @@ import type { FeedLevelsConfig } from '../engines/care/modifier';
 import { deriveSeed, makeRng } from '../lib/rng';
 import { parseGenotype } from '../engines/genetics/genotype';
 import { potential } from '../engines/genetics/polygenic';
-import { onsetProbability, rollOutcome, parseIncidentRiskModel, type IncidentOutcome } from '../engines/incidents/risk';
+import { onsetProbability, rollOutcome, parseIncidentRiskModel, workloadFactorFor, type IncidentOutcome } from '../engines/incidents/risk';
 import { difficultyMultipliers, NEUTRAL_DIFFICULTY } from '../engines/incidents/difficulty';
 import { getAccountDifficulties } from './accounts';
 import { timerState, feedLevelDefinition, type TimerConfig, type TimerResult } from '../engines/care/modifier';
@@ -175,7 +175,7 @@ export async function rollAcuteIncidents(env: Env, gameDay: number, tickSeq: num
   const horseIds = horses.map((h) => h.id);
   const placeholders = horseIds.map(() => '?').join(',');
 
-  const [openRowsResult, workloadResult] = await Promise.all([
+  const [openRowsResult, workloadResult, trainingLoadResult] = await Promise.all([
     env.DB.prepare(`SELECT horse_id, incident_type_code FROM horse_incidents WHERE state = 'acute' AND horse_id IN (${placeholders})`)
       .bind(...horseIds)
       .all<{ horse_id: number; incident_type_code: string }>(),
@@ -184,6 +184,17 @@ export async function rollAcuteIncidents(env: Env, gameDay: number, tickSeq: num
     )
       .bind(...horseIds, gameDay - cfg.workload_window_game_days)
       .all<{ horse_id: number; n: number }>(),
+    // Slice 0027 §5.1: "workload finally means training" - a training programme overlapping the
+    // window (started before today, due after the window opened) adds its own track's
+    // workload_programme once, plus workload_session per session actually banked. A completed
+    // programme still counts for the rest of the window its due_game_day falls inside; sessions_done
+    // is never reset off the row after completion, so this reads the same total the Training card does.
+    env.DB.prepare(
+      `SELECT horse_id, programme_code, sessions_done FROM training_programmes
+        WHERE horse_id IN (${placeholders}) AND started_game_day <= ? AND due_game_day >= ?`
+    )
+      .bind(...horseIds, gameDay, gameDay - cfg.workload_window_game_days)
+      .all<{ horse_id: number; programme_code: string; sessions_done: number }>(),
   ]);
 
   const openByHorse = new Map<number, Set<string>>();
@@ -192,8 +203,14 @@ export async function rollAcuteIncidents(env: Env, gameDay: number, tickSeq: num
     set.add(row.incident_type_code);
     openByHorse.set(row.horse_id, set);
   }
-  const workloadByHorse = new Map<number, number>();
-  for (const row of workloadResult.results ?? []) workloadByHorse.set(row.horse_id, row.n);
+  const entryCountByHorse = new Map<number, number>();
+  for (const row of workloadResult.results ?? []) entryCountByHorse.set(row.horse_id, row.n);
+  const trainingRowsByHorse = new Map<number, { programme_code: string; sessions_done: number }[]>();
+  for (const row of trainingLoadResult.results ?? []) {
+    const rows = trainingRowsByHorse.get(row.horse_id) ?? [];
+    rows.push(row);
+    trainingRowsByHorse.set(row.horse_id, rows);
+  }
 
   const statements: D1PreparedStatement[] = [];
 
@@ -218,7 +235,7 @@ export async function rollAcuteIncidents(env: Env, gameDay: number, tickSeq: num
       gameDay
     );
     const carePenaltyFactor = carePenaltyFactorFor(farrier, wellness, cfg);
-    const workloadFactor = clamp01((workloadByHorse.get(horse.id) ?? 0) / Math.max(1, cfg.workload_ceiling_entries));
+    const workloadFactor = workloadFactorFor(entryCountByHorse.get(horse.id) ?? 0, trainingRowsByHorse.get(horse.id) ?? [], cfg.training_tracks, cfg.workload_ceiling_entries);
     const feedRiskFactor = feedRiskFactorFor(horse.feed_level, cfg.feed_levels);
     const genotype = parseGenotype(horse.genotype);
     const difficulty = horse.account_id === null ? NEUTRAL_DIFFICULTY : difficultyMultipliers(difficulties.get(horse.account_id), cfg);
